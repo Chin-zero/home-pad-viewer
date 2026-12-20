@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#142339"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="我的家"><meta name="referrer" content="no-referrer">
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg">
+<title>我的家 · 3D 空间</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 25% 5%,#304f70,#162841 48%,#0a1321);color:#eaf2fc;font:16px/1.7 system-ui,sans-serif;min-height:100dvh;display:grid;place-items:center}
+main{width:min(560px,92vw);padding:38px 0}img{width:78px}h1{font-size:34px;line-height:1.2;margin:14px 0 24px}p{color:#c4d3e6}section{padding:24px;border-radius:24px;background:#132138ca;border:1px solid #ffffff29;box-shadow:0 24px 65px #06152661}
+button,label{display:inline-block;border:0;background:#314968;color:white;padding:12px 18px;font:inherit;cursor:pointer;border-radius:14px;min-height:46px}
+label,#upgrade{background:#ffdc9b;color:#292115;font-weight:650}small{color:#a1b8d3}b{color:#ffda9b}#status{color:#a6edd4;font-size:14px}
+iframe{position:fixed;inset:0;border:0;width:100%;height:100dvh;background:#142339}
+#alerts{position:fixed;z-index:3;top:max(env(safe-area-inset-top),80px);left:50%;transform:translateX(-50%);width:max-content;max-width:94%;background:#182e49;border-radius:18px;box-shadow:0 5px 24px #0006;padding:9px 14px;font-size:14px}
+#alerts:empty,[hidden]{display:none!important}button{margin:3px}
+</style>
+<main id="intro"><img src="./icon.svg" alt=""><h1>我的家 · 3D 空间</h1>
+<section><b>首次使用</b>
+<p id="install">在 iPad 的 Safari 里轻点「共享 → 添加到主屏幕」，再从新图标打开，最后导入本机文件。</p>
+<p>选择离线版的完整 HTML 文件。模型留在这台设备上，后续打开无需再选。布局 JSON 请在进入后从「全屋控制」导入。</p>
+<label for="pick">选择本机模型</label><input id="pick" type="file" accept=".html,text/html" hidden>
+<p id="status" role="status">正在检查离线资源…</p>
+<small>清除网站数据或移除主屏幕应用前，请先导出布局并保留原始模型文件。</small>
+</section></main>
+<div id="alerts" role="status"></div>
+<script src="./controls.js"></script><script src="./app.js"></script></html>
