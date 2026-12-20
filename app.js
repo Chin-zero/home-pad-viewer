@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.2.0'
+const version='1.3.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -102,13 +102,43 @@ const boardCSS="\n*{box-sizing:border-box}body.dashboard{display:block;margin:0;
 
 function insideBoard(){
  window.addEventListener('home:preview',e=>parent.postMessage({kind:'intent',payload:e.detail},'*'))
+
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+ let glide=null
+ function cameraTo(action){
+  const src={A,E,Z,tx,tz,ty},scale=orthoScale
+  action()
+  if(reduced.matches||!Number.isFinite(scale)||!scale){glide=null;return}
+  const dest={A,E,Z,tx,tz,ty}
+  src.A=dest.A+Math.atan2(Math.sin(src.A-dest.A),Math.cos(src.A-dest.A))
+  glide={src,dest,scale,start:performance.now(),mix:0}
+  window.stepView(glide.start)
+ }
+ window.stepView=now=>{
+  if(!glide)return
+  const {src,dest,start}=glide
+  const p=Math.max(0,Math.min(1,(now-start)/530))
+  const t=glide.mix=p*p*p*(10+p*(6*p-15))
+  const lerp=k=>src[k]+(dest[k]-src[k])*t
+  A=lerp('A');E=lerp('E');tx=lerp('tx');tz=lerp('tz');ty=lerp('ty')
+  dirty=true
+  if(p===1)glide=null
+ }
+ window.viewScale=goal=>{window.baseScale=goal/Z;return glide?glide.scale+(goal-glide.scale)*glide.mix:goal}
+ function interruptView(){
+  if(!glide)return
+  if(glide.mix<1&&frame==='plan')frame='orbit'
+  if(window.baseScale>0)Z=orthoScale/window.baseScale
+  glide=null;dirty=true
+ }
+ for(const ev of ['pointerdown','wheel'])window.addEventListener(ev,interruptView,{capture:true,passive:true})
  const mini=()=>document.body.classList.contains('mini')
  const send=o=>parent.postMessage(o,'*')
  const back=document.createElement('button')
  back.textContent='‹ 返回总览'
  back.style.cssText='position:fixed;top:calc(78px + env(safe-area-inset-top));left:14px;z-index:99;border-radius:20px;padding:10px 14px;background:#182337;color:white;min-height:42px'
  document.body.append(back)
- window.goWide=()=>{if(mini()){document.body.classList.remove('mini');back.hidden=false;send({kind:'wide'});dirty=true}}
+ window.goWide=()=>{if(mini()){interruptView();document.body.classList.remove('mini');back.hidden=false;send({kind:'wide'});dirty=true}}
  function small(){
   document.body.classList.add('mini');back.hidden=true
   topView();showDevices=true;showTags=false;clean=false;view();dirty=true;send({kind:'back'})
@@ -129,8 +159,8 @@ function insideBoard(){
   let {cmd,arg}=e.data
   if(cmd==='zone'&&lights[arg])setLamp(lights[arg],!lights[arg].on)
   else if(cmd==='scene')setScene(arg)
-  else if(cmd==='plan')topView()
-  else if(cmd==='iso')reset()
+  else if(cmd==='plan')cameraTo(topView)
+  else if(cmd==='iso')cameraTo(reset)
   else if(cmd==='clean')cleanMode()
   else{window.goWide()
    if(cmd==='control')panel()
@@ -144,7 +174,7 @@ function insideBoard(){
  sync();setInterval(sync,600)
 }
 function dashboardPage(p){
- return p.replace('</style>','body.mini #labels{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-height:none!important}body.mini{background:transparent!important}body.mini :is(header,#nav,#menu,#shortcuts,#hint,#offline,#corner,#orient,#scenes,#dineStart){display:none!important}</style>')
+ return p.replace("function loop(now){","function loop(now){window.stepView?.(now);").replace("orthoScale=px*Z+","orthoScale=(window.viewScale?.(px*Z)??px*Z)+").replace('</style>',"body.pad:not(.mini){background:radial-gradient(ellipse at 15% 0%,#425976,#1a2c44 55%,#0f1929)!important}\nbody.pad :is(#device,#side,#nav,#scenes,#menu,#shortcuts,#editbar,#sky){background:linear-gradient(150deg,#edf6ff11,transparent 70%),#112039c9!important;-webkit-backdrop-filter:blur(22px) saturate(145%);backdrop-filter:blur(22px) saturate(145%);box-shadow:inset 0 1px 1px #ffffff24,0 18px 54px #06132640;border:1px solid #e0eeff2e}\nbody.pad #device,body.pad #side{border-radius:26px}\n@media(prefers-reduced-motion:no-preference){\nbody.pad :is(#device,#side,#sky,#editbar):not([hidden]){animation:unfold .34s cubic-bezier(.18,.85,.2,1)}\nbody.pad button,body.pad .pin svg{transition:background-color .22s,color .22s,box-shadow .3s,border-color .26s}\n@keyframes unfold{from{opacity:0;translate:0 13px;scale:.985}to{opacity:1;translate:0;scale:1}}\n}"+'body.mini #labels{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-height:none!important}body.mini{background:transparent!important}body.mini :is(header,#nav,#menu,#shortcuts,#hint,#offline,#corner,#orient,#scenes,#dineStart){display:none!important}</style>')
  .replaceAll('function showDevice(d,from=false){','function showDevice(d,from=false){window.goWide?.();')
  .replace('if(editing)btm=Math.max','if(document.body.classList.contains("mini")){top=10;btm=10}if(editing)btm=Math.max')
  .replace('let px=survey?', 'if(document.body.classList.contains("mini"))usable=w-15;let px=survey?')
@@ -166,7 +196,7 @@ const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
 ][n]+'"/></svg>'
 function makeBoard(frame){
- const style=document.createElement('style');style.textContent=boardCSS;document.head.append(style)
+ const style=document.createElement('style');style.textContent=boardCSS+"\n:root{--ease:cubic-bezier(.22,.8,.22,1);--rim:inset 0 1px 0 #ffffff24,inset 0 -1px 1px #ffffff0a,0 10px 34px #020a181e}\nbody.dashboard{--muted:#bfcbdb;--line:#e0edff20;background:radial-gradient(ellipse at 5% 4%,#67798f78,transparent 45%),radial-gradient(ellipse at 19% 67%,#bf8c6440,transparent 33%),radial-gradient(ellipse at 97% 67%,#416f8659,transparent 49%),linear-gradient(132deg,#233751,#111c30 55%,#0a1221)}\n#board{isolation:isolate;--bottom:max(19px,env(safe-area-inset-bottom))}\n#board:before{content:\"\";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 64% 45%,#a6b8da25,transparent 52%),radial-gradient(ellipse at 47% 110%,#617aa435,transparent 39%);z-index:-1}\n#board header{top:max(20px,env(safe-area-inset-top))}\n#board header img{border-radius:15px;box-shadow:var(--rim);border:1px solid #ffffff29}\n#board h1{font-size:22px;letter-spacing:1px}\n#board #countText{color:#e3eaf4}\n#board .dot{box-shadow:0 0 10px #ffdc9488}\n#board nav,#board #viewButtons .pills,#board #viewButtons>button,#stage aside,#sheet article,dialog,#alerts{background:linear-gradient(145deg,#eff6ff10,#c6daff04 70%),#15243b85;-webkit-backdrop-filter:blur(24px) saturate(145%);backdrop-filter:blur(24px) saturate(145%);border:1px solid #e0eeff2a;box-shadow:var(--rim)}\n#board button,dialog button{transition:transform .32s var(--ease),background-color .3s,color .24s,border-color .25s,box-shadow .3s}\n#board button:active,dialog button:active{transform:scale(.935);transition-duration:90ms}\n#board button:focus-visible{outline:2px solid #ffdfa9;outline-offset:2px}\n#board #viewButtons .pills{border-radius:25px;padding:4px}\n#board #viewButtons .pills button{border-radius:21px;color:#cfdaec}\n#board #viewButtons .pills .active,#board .pills .active{color:#ffe5b5;background:#fff2da20;box-shadow:inset 0 1px 1px #ffffff26}\n#board #viewButtons>button{width:50px;height:50px;border-radius:50%}\n#board #stage,#board #sheet{top:calc(max(20px,env(safe-area-inset-top)) + 60px)}\n#stage aside{position:relative;align-self:center;width:clamp(205px,20vw,280px);max-height:100%;padding:clamp(12px,1.25vw,21px);gap:22px;border-radius:32px;background:linear-gradient(145deg,#ecf5ff18,#ccdcff08 80%),#14233850}\n#board #timebox{padding:10px 0 19px 5px;border-bottom:1px solid #ffffff24}\n#board .time{font-size:clamp(46px,5vw,70px);font-weight:300;letter-spacing:-2.5px;color:#f8faff;margin-bottom:5px}\n#board #today{font-size:14px;color:#d8e3f0}\n#board #scenegrid button{background:linear-gradient(145deg,#ffffff11,transparent),#ffffff08;box-shadow:inset 0 1px 1px #ffffff17;border-color:#ffffff14;min-height:clamp(64px,10vh,100px);font-size:14px;color:#ebf1f9}\n#board #scenegrid button.active,#board #lightgrid button.on{background:linear-gradient(145deg,#fff2cf33,transparent),#f2c58229;box-shadow:inset 0 1px 1px #fff4cd42,0 5px 18px #feb35112;color:#ffe2a7;border-color:#ffe4b44d}\n#board #scenegrid .active svg,#lightgrid button.on svg{filter:drop-shadow(0 0 6px #ffbc6470)}\n#board #viewer iframe{border-radius:22px}\n.expanded #board #viewer iframe{border-radius:0}\n#board nav{padding:6px;gap:0;display:grid;grid-template-columns:repeat(4,1fr);width:clamp(336px,45vw,566px);box-shadow:var(--rim),0 14px 36px #060e1a4a;isolation:isolate}\n#board nav:before{content:\"\";position:absolute;left:6px;top:6px;bottom:6px;width:calc(25% - 3px);transform:translateX(var(--tab,0%));transition:transform .42s cubic-bezier(.2,.88,.21,1.06);background:linear-gradient(140deg,#ebf3ff34,#fdf3e217);border-radius:26px;box-shadow:inset 0 1px 1px #ffffff4a,inset 0 0 0 1px #ffffff10,0 3px 12px #08162828;z-index:-1}\n#board nav button{min-width:0;color:#cdd6e4}\n#board nav button[aria-current=page]{color:#ffe1a7;background:none}\n#board nav button svg{transition:transform .36s var(--ease)}\n#board nav button[aria-current=page] svg{transform:translateY(-1px) scale(1.08)}\n#sheet article{border-radius:26px;backdrop-filter:blur(17px);-webkit-backdrop-filter:blur(17px)}\n#board #chart{background:#08152859;border:1px solid #d7edff12}\n#board #sheet button:not(.active,.on,#record){background-color:#ffffff0c}\n#board #sheet .devices button{padding:8px 10px;border-radius:12px;border:0;margin:4px 0}\n#board #sheet .devices span.lit{color:#ffe0a0}\n#board #lightgrid button{border-radius:18px}\n@media(hover:hover){#board #scenegrid button:hover,#board #sheet button:hover{background-color:#ffffff20}}\n@media(orientation:portrait),(max-width:740px){#board #stage aside{width:100%;padding:12px;border-radius:26px;gap:12px}#board #timebox{border:0;padding:0 6px}#board .time{font-size:39px}#board #today{font-size:12px}}\n@media(max-height:620px) and (orientation:landscape){#timebox{display:none}#board #stage aside{gap:5px;padding:9px}#board #scenegrid button{min-height:48px}}\n@media(max-width:660px){#board h1{font-size:16px}#board #viewButtons>button{width:42px;height:42px}#board #scenegrid button{font-size:12px;padding:3px}#board #stage aside{padding:7px}#board #viewButtons .pills button{font-size:12px;padding:5px}#board #stage{gap:0}}\n@media(prefers-reduced-motion:no-preference){\n #board #stage:not([inert]) aside,dialog[open]{animation:rise .36s var(--ease)}\n #board #scenegrid button.active svg,#lightgrid button.on svg{animation:pulse .38s var(--ease)}\n @keyframes rise{from{opacity:0;transform:translateY(12px) scale(.985)}}\n @keyframes pulse{0%{transform:scale(.85)}55%{transform:scale(1.16)}100%{transform:scale(1)}}\n}\n@media(prefers-reduced-motion:reduce){#board *,#board nav:before,dialog *{transition:none!important;animation:none!important}}\n@media(prefers-reduced-transparency:reduce){#board nav,#stage aside,#sheet article,dialog{background:#1c2d44}}\n";style.textContent+='@media(orientation:portrait) and (min-width:741px){#board #sheet .devices button{min-height:49px;margin:2px 0}#board #sheet article{padding:18px}#board #lightgrid button{min-height:56px}}';document.head.append(style)
  document.body.classList.add('dashboard')
  const b=document.createElement('div');b.id='board'
  const ico=(path)=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'
@@ -182,7 +212,17 @@ function makeBoard(frame){
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
  document.body.append(b)
+ let previous=-1
+ const motionOK=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches
+ function reveal(node,direction=0){
+  if(!motionOK()||!node.animate)return
+  node.getAnimations().filter(a=>a.id==='entrance').forEach(a=>a.cancel())
+  node.animate([{opacity:.25,transform:'translate3d('+direction*22+'px,8px,0) scale(.988)'},{opacity:1,transform:'none'}],{id:'entrance',duration:350,easing:'cubic-bezier(.2,.78,.22,1)'})
+ }
  function tab(index){
+  if(index===previous)return
+  const direction=Math.sign(index-previous)
+  previous=index;b.style.setProperty('--tab',index*100+'%')
   const home=index===0
   el('pageTitle').textContent=home?'我的家':names[index]
   el('stage').inert=!home
@@ -190,6 +230,7 @@ function makeBoard(frame){
   el('sheet').hidden=home;el('viewButtons').hidden=!home
   for(const [i,k] of ['devicePage','energyPage','settingsPage'].entries())el(k).hidden=index!==i+1
   b.querySelectorAll('nav button').forEach((a,i)=>a.setAttribute('aria-current',index===i?'page':'false'))
+  reveal(el(['viewer','devicePage','energyPage','settingsPage'][index]),direction)
   el('sheet').scrollTop=0
   if(index===2)window.dispatchEvent(new Event('energy-resize'))
  }
@@ -212,7 +253,7 @@ function makeBoard(frame){
     document.body.classList.toggle('expanded',wide)
     el('stage').inert=!wide&&!el('sheet').hidden
     el('stage').style.visibility=wide||el('sheet').hidden?'visible':'hidden'
-    el('sheet').inert=wide
+    el('sheet').inert=wide;reveal(wide||el('sheet').hidden?el('viewer'):el('sheet'))
   }
   if(d.kind==='intent')return deviceAdapter.preview(d.payload)
   if(d.kind!=='board')return
@@ -226,8 +267,10 @@ function makeBoard(frame){
    if(info){let s=document.createElement('span');s.textContent=info+'  ›';if(on)s.className='lit';a.append(s)}
    return a
   }
-  el('lightgrid').replaceChildren(...d.zones.map(([name,on],i)=>{let a=btn('zone',i,name);a.prepend(document.createRange().createContextualFragment(icon(4)));a.classList.toggle('on',on);a.setAttribute('aria-pressed',on);return a}))
-  el('scenegrid').replaceChildren(...d.scenes.map((s,i)=>btn('scene',i,s)))
+  if(!el('lightgrid').children.length)el('lightgrid').replaceChildren(...d.zones.map(([name,on],i)=>{let a=btn('zone',i,name);a.prepend(document.createRange().createContextualFragment(icon(4)));a.classList.toggle('on',on);a.setAttribute('aria-pressed',on);return a}))
+  d.zones.forEach(([,on],i)=>{const a=el('lightgrid').children[i];a.classList.toggle('on',on);a.setAttribute('aria-pressed',on)})
+  if(!el('scenegrid').children.length)el('scenegrid').replaceChildren(...d.scenes.map((s,i)=>btn('scene',i,s)))
+  Array.from(el('scenegrid').children).forEach((a,i)=>{a.classList.toggle('active',i===d.active);a.setAttribute('aria-pressed',i===d.active)})
   for(let key of ['ac','curtain','tv'])el(key).replaceChildren(...d[key].map((s,i)=>btn(key,i,...s)))
   el('tv').append(btn('control',0,'全屋照明',count,d.lamps),btn('edit',0,'家具布局','编辑'))
  })
