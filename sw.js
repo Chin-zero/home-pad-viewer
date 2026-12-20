@@ -1,4 +1,4 @@
-const prefix='home-pad-viewer-',rev=prefix+'1.0.0'
+const prefix='home-pad-viewer-',rev=prefix+'1.1.0'
 const files=['./','./controls.js','./app.js','./icon.svg','./manifest.webmanifest']
 self.oninstall=e=>e.waitUntil((async()=>{
   const c=await caches.open(rev)
