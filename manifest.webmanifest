@@ -1,0 +1,16 @@
+{
+  "name": "家 · 3D 空间",
+  "short_name": "我的家",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101c2e",
+  "theme_color": "#142339",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
