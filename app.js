@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.0.0'
+const version='1.1.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -88,7 +88,7 @@ async function openModel(file,known){
  await local('model',{file,digest})
  navigator.storage?.persist?.().catch(()=>{})
  frame=document.createElement('iframe');frame.title='3D 空间';frame.setAttribute('sandbox','allow-scripts allow-downloads')
- frame.srcdoc=page;document.body.append(frame)
+ frame.srcdoc=dashboardPage(page);makeBoard(frame)
  setTimeout(()=>{if(!shown)msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载')},12000)
 }
 el('pick').onchange=async e=>{
@@ -97,3 +97,181 @@ el('pick').onchange=async e=>{
  catch(err){msg(err.message)}e.target.value=''
 }
 local('model').then(entry=>entry&&openModel(entry.file,entry.digest)).catch(err=>msg('无法打开本地模型 · '+err.message))
+
+const boardCSS="\n*{box-sizing:border-box}body.dashboard{display:block;margin:0;background:#0e1117;color:#eef1f6;font:14px/1.5 system-ui,-apple-system,\"Microsoft YaHei\",sans-serif;color-scheme:dark;--gold:#f5cf8c;--muted:#939fb0;--line:#ffffff12;--bg:#191e27;--panel:#222936;-webkit-tap-highlight-color:transparent}\n#board{max-width:1550px;margin:auto;padding:max(18px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(30px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}\n#board :is(h1,h2,h3,p){margin:0}#board button,dialog button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:12px;margin:0;background:var(--panel);color:#dfe5ee;font-size:14px;padding:9px 14px;cursor:pointer;touch-action:manipulation;min-height:44px;border:1px solid var(--line)}\n#board button:hover,dialog button:hover{background:#343e50}\n#board button.active,#board button.on,dialog button.primary{background:#f3ce92;color:#231d15}\n#board button:active{transform:scale(.97)}\n#board svg,dialog svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}\n#board :is(.row,.bar),dialog .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}\n#board .bar,dialog .row{justify-content:space-between}\n#board header{padding-bottom:18px}\n#board .badge{background:#253044;border-radius:14px;width:44px;height:44px;display:grid;place-items:center;color:var(--gold)}\n#board .badge svg{width:25px;height:25px}\n#board h1{font-size:19px;font-weight:600}\n#board h2,dialog h2{font-size:16px;letter-spacing:.4px;font-weight:600;display:flex;align-items:center;gap:8px}\n#board small,dialog small{font-size:12px;color:var(--muted);line-height:1.6}\n#board .gold,#board h2 svg{color:var(--gold)}\n#board .primaryArea{display:grid;grid-template-columns:clamp(215px,22vw,285px) 1fr;gap:18px}\n#board article,dialog{background:var(--bg);border:1px solid var(--line);border-radius:22px;padding:20px}\n#board aside{display:flex;flex-direction:column;gap:14px}\n#board .time{font-size:clamp(48px,5.4vw,80px);line-height:1.08;letter-spacing:-2px;font-weight:300;font-variant-numeric:tabular-nums}\n#board .weather{display:flex;gap:9px;align-items:center;margin-top:18px}\n#board .weather svg{color:var(--gold);width:28px;height:28px}\n#board .env{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;border-top:1px solid var(--line);padding-top:15px}\n#board .env div+div{border-left:1px solid var(--line);padding-left:14px}\n#board strong{display:block;font-weight:510;font-size:24px;line-height:1.6;font-variant-numeric:tabular-nums}\n#board .scenes{flex:1;display:flex;flex-direction:column}\n#scenegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;flex:1}\n#scenegrid button{flex-direction:column;min-height:61px;font-size:13px;gap:4px;padding:8px}\n#board .map{padding:0;overflow:hidden;display:flex;min-width:0;flex-direction:column;background:radial-gradient(ellipse at 54% 54%,#2a394f 0%,#151e2d 62%,#131b29)}\n#board .map>.bar{padding:15px 18px}\n#board #viewer{position:relative;flex:1;min-height:380px;overflow:hidden}\n#viewer iframe{position:absolute;inset:0;width:100%;height:100%;background:transparent}\n#board .map .foot{padding:9px 15px 12px;gap:8px}\n#board .pills{gap:2px;padding:3px;border-radius:14px;background:#0e1621;border:1px solid var(--line)}\n#board .pills button{padding:7px 14px;min-height:38px;border:0;background:transparent;font-size:13px}\n#board .pills button.active{background:#36445a;color:#ffe0a1}\n#board .pills button svg{width:16px;height:16px}\n#board .devices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin:18px 0}\n#board .devices article{min-width:0}\n#board .devices button{justify-content:space-between;text-align:left;width:100%;background:transparent;border:0;padding:8px 0;border-radius:0;border-bottom:1px solid var(--line);font-size:13px}\n#board .devices button:hover{background:#ffffff06}\n#board .devices button:last-child{border-bottom:none}\n#board .devices h2{margin-bottom:10px}\n#board .devices span{color:var(--muted);font-size:12px}\n#board .devices span.lit{color:var(--gold)}\n#board .metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:22px 0 14px}\n#board .metrics>div{padding-left:18px;border-left:1px solid var(--line)}\n#board .metrics>div:first-child{border:none;padding:0}\n#board .metrics strong{font-size:26px}\n#board .trend{overflow:auto;margin-top:15px;background:#141922;border-radius:16px}\n#board .trend svg{display:block;width:100%;height:auto;stroke:none;fill:#9facbd;font-size:12px}\n#board .empty{display:grid;place-content:center;text-align:center;min-height:144px;padding:18px;gap:6px}\n#board .empty svg{width:32px;color:#93b9e6;height:32px;margin:0 auto 5px;stroke:currentColor;fill:none}\n#board footer{padding:18px 0 0}\n#board .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--gold);margin-right:6px}\nbody.expanded{overflow:hidden}body.expanded #board #viewer{position:fixed;inset:0;z-index:12;background:#142339;border-radius:0}\n#alerts{z-index:40}\ndialog{width:min(490px,94vw);color:white;padding:23px;max-height:90dvh;overflow:auto}\ndialog::backdrop{background:#02060bbd;backdrop-filter:blur(6px)}\ndialog input,dialog textarea{width:100%;min-width:0;background:#101722;color:white;border:1px solid #445066;border-radius:10px;padding:10px;font:16px system-ui;margin-top:5px}\ndialog label{display:block;background:none;color:#bcc8d9;padding:0;font-size:13px;font-weight:400;margin:12px 0}\ndialog .fields{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}\ndialog #err{color:#ffbea3}\n@media(min-width:1200px){#board #viewer{min-height:485px}}\n@media(max-width:1000px){#board{padding:16px}#board .primaryArea{grid-template-columns:195px 1fr;gap:12px}#board article{padding:14px}#board .devices{gap:10px}#board .map>.bar{padding:11px 12px}#board .pills button{padding:7px 9px}#board #viewer{min-height:325px}}\n@media(orientation:portrait),(max-width:760px){#board .primaryArea{grid-template-columns:1fr}#board aside{display:grid;grid-template-columns:1fr 1.35fr}#scenegrid{grid-template-columns:repeat(3,1fr)}#board #viewer{min-height:52vw}#board .env{margin-top:10px;padding-top:9px}#board .weather{margin-top:8px}#board .time{font-size:42px}}\n@media(max-width:690px){#board{padding:12px}#board aside,#board .devices{grid-template-columns:1fr}#board .primaryArea{display:flex;flex-direction:column}#board aside{display:contents}#board .clockCard{order:-1;display:grid;grid-template-columns:1fr 1fr;gap:6px}#board .env{border:0;margin:0;padding:0;grid-column:2;grid-row:1/3}#board .map{order:0}#board .scenes{order:1}#board .map .foot small{display:none}#board .map .foot{justify-content:center}#board .map h2{font-size:14px}#board .metrics{grid-template-columns:1fr 1fr;row-gap:15px}#board .metrics>div:nth-child(3){border:0;padding:0}#board #viewer{min-height:330px}#board .brandSub,#board #countText{display:none}#board button{padding:7px 9px;font-size:13px}#board .pills button{font-size:12px;padding:6px 7px}#board .time{font-size:36px}}\n"
+
+function insideBoard(){
+ const mini=()=>document.body.classList.contains('mini')
+ const send=o=>parent.postMessage(o,'*')
+ const back=document.createElement('button')
+ back.textContent='‹ 返回总览'
+ back.style.cssText='position:fixed;top:calc(78px + env(safe-area-inset-top));left:14px;z-index:99;border-radius:20px;padding:10px 14px;background:#182337;color:white;min-height:42px'
+ document.body.append(back)
+ window.goWide=()=>{if(mini()){document.body.classList.remove('mini');back.hidden=false;send({kind:'wide'});dirty=true}}
+ function small(){
+  document.body.classList.add('mini');back.hidden=true
+  topView();showDevices=true;showTags=false;clean=false;view();dirty=true;send({kind:'back'})
+ }
+ back.onclick=()=>{if(editing)finishEdit();small()}
+ small()
+ let last=''
+ function sync(){
+  let info={kind:'board',plan:frame==='plan',clean,scenes:scenes.map(s=>s[0]),active:nowScene,
+   lamps:lights.filter(l=>l.on).length,total:lights.length,
+   ac:acs.map(a=>[a.name,a.on?a.mode+' · '+a.temp+'°C':'已关闭',a.on]),
+   curtain:curtains.map(c=>[c.name,c.layers.map(l=>Math.round(l.target*100)+'%').join(' / '),c.layers.some(l=>l.target>0)]),
+   tv:[[tv.name,tv.on?'播放中 · 音量 '+tv.volume:'已关闭',tv.on]]}
+  let str=JSON.stringify(info);if(last!==str){send(info);last=str}
+ }
+ window.addEventListener('message',e=>{
+  if(e.source!==parent||!e.data?.cmd)return
+  let {cmd,arg}=e.data
+  if(cmd==='scene')setScene(arg)
+  else if(cmd==='plan')topView()
+  else if(cmd==='iso')reset()
+  else if(cmd==='clean')cleanMode()
+  else{window.goWide()
+   if(cmd==='control')panel()
+   if(cmd==='edit')editMode()
+   if(cmd==='tv')showDevice(tv)
+   if(cmd==='ac')showDevice(acs[arg])
+   if(cmd==='curtain')showDevice(curtains[arg])
+  }
+  dirty=true;sync()
+ })
+ sync();setInterval(sync,600)
+}
+function dashboardPage(p){
+ return p.replace('</style>','body.mini{background:transparent!important}body.mini :is(header,#nav,#menu,#shortcuts,#hint,#offline,#corner,#orient,#scenes,#dineStart){display:none!important}</style>')
+ .replaceAll('function showDevice(d,from=false){','function showDevice(d,from=false){window.goWide?.();')
+ .replace('if(editing)btm=Math.max','if(document.body.classList.contains("mini")){top=10;btm=10}if(editing)btm=Math.max')
+ .replace('let px=survey?', 'if(document.body.classList.contains("mini"))usable=w-15;let px=survey?')
+ .replace('const visible=!editing','if(document.body.classList.contains("mini")){minY=24;maxY=innerHeight-24}const visible=!editing')
+ .replace('</script></html>',()=>'\n;('+insideBoard.toString()+')()\n</script></html>')
+}
+const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
+'M3 10L12 3L21 10V21H15V14H9V21H3Z',
+'M3 17L5 9Q6 6 9 8H15Q18 6 19 9L21 17Q21 21 17 17L15 15H9L7 17Q3 21 3 17M7 11H11M9 9V13M16 11H16.5',
+'M3 5H21V19H3ZM10 9L15 12L10 15Z',
+'M20 15A9 9 0 0 1 9 4A9 9 0 1 0 20 15Z',
+'M16 16Q16 14 18 12A7 7 0 1 0 6 12Q8 14 8 16ZM9 19H15M10 22H14',
+'M12 2V12M6 5A9 9 0 1 0 18 5',
+'M2 4H22V14H2ZM5 11H19M7 17L6 20M12 17V21M17 17L18 20',
+'M2 4H22M4 5V20H10L7 14Q12 11 11 5M20 5V20H14L17 14Q12 11 13 5',
+'M14 2L4 14H11L10 22L20 9H13Z',
+'M4 18H18A4 4 0 0 0 18 10A6 6 0 0 0 6 11A3.6 3.6 0 0 0 4 18',
+'M3 16L10 9L14 13L21 5M3 21H21',
+'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
+][n]+'"/></svg>'
+function makeBoard(frame){
+ const style=document.createElement('style');style.textContent=boardCSS;document.head.append(style)
+ document.body.classList.add('dashboard')
+ const b=document.createElement('div');b.id='board'
+ b.innerHTML='<header class="bar"><div class="row"><div class="badge">'+icon(0)+'</div><div><h1>我的家</h1><small class="brandSub">全屋总览　·　设备模拟</small></div></div><div class="row"><small id="countText"></small><button data-c="edit">编辑家具</button><button data-c="control">全屋控制</button></div></header>'+
+ '<div class="primaryArea"><aside><article class="clockCard"><div class="time" id="clockTime"></div><small id="today"></small><div class="weather">'+icon(9)+'<small>天气待接入</small></div><div class="env"><div><small>室温</small><strong>— °C</strong></div><div><small>湿度</small><strong>— %</strong></div></div></article>'+
+ '<article class="scenes"><h2>快捷场景</h2><div id="scenegrid"></div></article></aside>'+
+ '<article class="map"><div class="bar"><h2>全屋视图</h2><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button><button id="clean" data-c="clean">隐藏标记</button></div></div><div id="viewer"></div><div class="bar foot"><small>轻点灯光开关 · 长按调光 · 双指缩放</small><button data-c="wide">'+icon(11)+'全屏</button></div></article></div>'+
+ '<div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div>'+
+ '<article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article>'+
+ '<footer class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></footer>'
+ document.body.append(b)
+ function tick(){
+  const now=new Date()
+  el('clockTime').textContent=now.toTimeString().slice(0,5)
+  el('today').textContent=now.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})
+  el('localstatus').textContent='v'+version+' · '+el('status').textContent.split(' · ')[0]
+ }
+ tick();setInterval(tick,5000)
+ el('upgradeCheck').onclick=()=>check(true)
+ b.onclick=e=>{let a=e.target.closest('[data-c]');if(a)frame.contentWindow.postMessage({cmd:a.dataset.c,arg:Number(a.dataset.i)},'*')}
+ window.addEventListener('message',e=>{
+  if(e.source!==frame.contentWindow||!e.data)return
+  const d=e.data
+  if(d.kind==='wide'||d.kind==='back')document.body.classList.toggle('expanded',d.kind==='wide')
+  if(d.kind!=='board')return
+  const count=d.lamps+' / '+d.total+' 盏亮灯'
+  el('countText').textContent=count
+  for(let v of ['iso','plan','clean'])el(v).classList.toggle('active',!!(v==='clean'?d.clean:v==='plan'?d.plan:!d.plan))
+  function btn(cmd,i,name,info,on){
+   let a=document.createElement('button');a.dataset.c=cmd;a.dataset.i=i
+   if(cmd==='scene'){a.innerHTML=icon(i);a.classList.toggle('active',i===d.active)}
+   a.append(String(name))
+   if(info){let s=document.createElement('span');s.textContent=info+'  ›';if(on)s.className='lit';a.append(s)}
+   return a
+  }
+  el('scenegrid').replaceChildren(...d.scenes.map((s,i)=>btn('scene',i,s)))
+  for(let key of ['ac','curtain','tv'])el(key).replaceChildren(...d[key].map((s,i)=>btn(key,i,...s)))
+  el('tv').append(btn('control',0,'全屋照明',count,d.lamps),btn('control',0,'设备管理','全部设备'))
+ })
+ el('viewer').append(frame)
+ energyBoard()
+}
+
+async function energyBoard(){
+ const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+ const today=()=>iso(new Date())
+ let records=await local('energy')||{},days=7
+ const dlg=document.createElement('dialog')
+ dlg.innerHTML='<div class="row"><h2>本机用电记录</h2><button id="cancelBill">关闭</button></div><small>按网上国网的用电日期填写。留空表示未知，同日只更新填写的项目。</small><div class="fields"><label>用电日期<input type="date" id="billDate"></label><label>用电量（度）<input inputmode="decimal" id="billK"></label><label>当日电费（元）<input inputmode="decimal" id="billF"></label><label>账户余额（元）<input inputmode="decimal" id="billB"></label></div><details id="batch"><summary>批量粘贴</summary><small>展开时只保存下方内容。每行依次为 YYYY-MM-DD、用电量、当日电费、余额。用逗号或制表符分隔，缺项留空。请勿填写户号。</small><textarea id="many" rows="5" placeholder="日期,用电量,当日电费,余额"></textarea></details><p id="err" role="alert"></p><div class="row"><button id="deleteDay">删除当日</button><button id="saveBill" class="primary">保存记录</button></div>'
+ document.body.append(dlg)
+ function loadDate(){
+  const a=records[el('billDate').value]||[]
+  ;['billK','billF','billB'].forEach((k,i)=>el(k).value=a[i]??'')
+  el('deleteDay').disabled=!a.length;el('err').textContent=''
+ }
+ el('billDate').onchange=loadDate
+ el('record').onclick=()=>{
+  el('batch').open=false;el('many').value=''
+  el('billDate').max=today();el('billDate').value=today();loadDate();dlg.showModal()
+ }
+ el('cancelBill').onclick=()=>dlg.close()
+ async function write(next){
+  try{await local('energy',next);records=next;dlg.close();drawChart()}
+  catch{el('err').textContent='本机保存失败，请检查存储空间'}
+ }
+ el('deleteDay').onclick=()=>{
+  let date=el('billDate').value
+  if(!el('batch').open&&confirm('删除 '+date+' 的记录？')){let next={...records};delete next[date];write(next)}
+ }
+ el('batch').ontoggle=()=>el('deleteDay').hidden=el('batch').open
+ el('saveBill').onclick=()=>{
+  let rows=el('batch').open?el('many').value.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.split(/[,，\t]/)):[['billDate','billK','billF','billB'].map(k=>el(k).value)]
+  let next={...records}
+  if(!rows.length){el('err').textContent='请粘贴用电记录';return}
+  for(let i=0;i<rows.length;i++){
+   let [date,...v]=rows[i].map(x=>x.trim())
+   if(!/^\d{4}-\d\d-\d\d$/.test(date)||iso(new Date(date+'T12:00:00'))!==date||date>today()||!v.some(Boolean)||v.length>3||v.some((s,j)=>s&&(!/^-?\d{1,7}(\.\d{1,4})?$/.test(s)||j===0&&Number(s)<0))){
+    el('err').textContent='请检查第 '+(i+1)+' 行日期和数字，至少填写一项有效数值';return
+   }
+   next[date]=[0,1,2].map(j=>v[j]?Number(v[j]):next[date]?.[j]??null)
+  }
+  write(next)
+ }
+ el('week').onclick=()=>{days=7;drawChart()}
+ el('month').onclick=()=>{days=30;drawChart()}
+ function drawChart(){
+  el('week').classList.toggle('active',days===7);el('month').classList.toggle('active',days===30)
+  const dates=Object.keys(records).sort(),end=dates.at(-1)||today()
+  const range=Array.from({length:days},(_,i)=>{let d=new Date(end+'T12:00:00');d.setDate(d.getDate()+i+1-days);return iso(d)})
+  const balance=dates.filter(d=>records[d][2]!=null).at(-1)
+  const vals=i=>range.map(d=>records[d]?.[i]).filter(v=>v!=null)
+  const sum=i=>vals(i).length?vals(i).reduce((a,b)=>a+b,0).toFixed(2):'—'
+  el('totals').innerHTML=[['余额 · 元',balance?records[balance][2].toFixed(2):'—'],['已记电量 · 度',sum(0)],['已记电费 · 元',sum(1)],['有电量记录 · 天',vals(0).length+' / '+days]].map(([s,v])=>'<div><small>'+s+'</small><strong>'+v+'</strong></div>').join('')
+  el('source').textContent=dates.length?range[0]+' 至 '+end+'　·　本机录入，电费已记 '+vals(1).length+' 天'+(balance?'　·　余额截至 '+balance:''):'网上国网未连接 · 仅在此设备保存，缺失日期不估算'
+  const chart=el('chart')
+  if(!vals(0).length){chart.innerHTML='<div class="empty">'+icon(10)+'每日用电量<small>录入每日用电量后，这里会显示日期和度数。</small></div>';return}
+  let w=Math.max(chart.clientWidth,days*98),max=Math.max(1,...vals(0)),line='',dots='',prev=false
+  range.forEach((d,i)=>{
+   let x=(i+.5)*w/days,v=records[d]?.[0],y=142-106*v/max
+   dots+='<text x="'+x+'" y="174">'+d+'</text>'
+   if(v!=null){
+    line+=(prev?'L':'M')+x+' '+y+' '
+    dots+='<circle fill="#88beff" cx="'+x+'" cy="'+y+'" r="4"/><text fill="#d9eaff" x="'+x+'" y="'+(y-12)+'">'+v+'</text>'
+   }
+   prev=v!=null
+  })
+  chart.innerHTML='<svg role="img" aria-label="每日用电量，单位度" style="min-width:'+w+'px" viewBox="0 0 '+w+' 194" text-anchor="middle">'+[36,89,142].map(y=>'<path d="M0 '+y+'H'+w+'" stroke="#263142"/>').join('')+'<path d="'+line+'" stroke="#7cb6ff" stroke-width="2" fill="none"/>'+dots+'</svg>'
+  chart.scrollLeft=chart.scrollWidth
+ }
+ drawChart();window.addEventListener('resize',drawChart)
+}
