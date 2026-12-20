@@ -36,10 +36,12 @@ body:not(.dashboard){background:radial-gradient(ellipse at 40% 30%,#2e435f,#121e
 <g stroke="#c4dafa" stroke-linejoin="round"><path fill="#27364a" d="M16 159 172 69 328 159 328 176 172 266 16 176Z"/><path fill="url(#g)" d="M16 159 172 69 328 159 172 249Z"/>
 <path fill="#d9eaff33" d="M16 159V100L172 10 328 100V159L172 69Z M172 10V69M98 112V53L254 143V202L98 112M172 249V190L328 100M172 190L16 100V159L172 249L328 159V100"/>
 <path fill="#edeff2" d="M45 149L94 121L142 149L93 177ZM190 155L240 126L258 136L208 165Z"/><circle cx="95" cy="99" r="8" fill="#ffdf98" stroke="#ffedc8"/></g></svg></div>
-<section><h2>打开家庭空间</h2><p id="install">在 iPad 上，轻点 Safari 的共享按钮，选择「添加到主屏幕」，再从新图标打开。</p>
-<label for="pick">选择本机模型</label><input id="pick" type="file" accept=".html,text/html" hidden>
+<section><div id="launchModes" role="group" aria-label="使用方式"><button type="button" aria-pressed="true">打开模型</button><button type="button" aria-pressed="false">安装到 iPad</button></div>
+<div id="choosePane"><h2>打开家庭空间</h2><p id="install">选择「文件」中的离线版 HTML 模型。导入后，这台设备会记住你的布局。</p>
+<label for="pick">选择本机模型</label><input id="pick" type="file" accept=".html,text/html" hidden></div>
+<div id="stepsPane" hidden><h2>从主屏幕启动</h2><ol><li>用 iPad 的 Safari 打开此页，轻点共享。</li><li>选择「添加到主屏幕」，如有「作为网页 App 打开」选项，请将它开启。</li><li>轻点「添加」，从新图标打开并导入模型。</li></ol></div>
 <p id="status" role="status">正在检查离线资源…</p>
-<details><summary>首次导入和备份</summary>请选择保存在「文件」里的完整 HTML 模型。布局 JSON 可在导入后通过「设置 → 全屋控制」恢复。移除应用或清除数据前，请保留原始模型并导出布局和账单。</details>
-<small>模型保存在本机，之后打开会自动载入。</small></section></main>
+<details><summary>布局恢复和备份</summary>布局 JSON 可在导入后通过「设置 → 全屋控制」恢复。移除应用或清除数据前，请保留原始模型并导出布局和账单。</details>
+<small>建议先添加到主屏幕，再从新图标导入模型。</small></section></main>
 <div id="alerts" role="status"></div>
 <script src="./controls.js"></script><script src="./app.js"></script></html>
