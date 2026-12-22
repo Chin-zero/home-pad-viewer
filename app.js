@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.4.0'
+const version='1.5.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -53,6 +53,47 @@ async function setup(){
 }
 setup().catch(()=>el('status').textContent='离线资源未就绪，请联网后重新打开')
 if(window.navigator.standalone||matchMedia('(display-mode: standalone)').matches)el('install').textContent='已经从主屏幕打开，请导入你的本机模型。'
+
+let frozen=false
+async function swapModel(next,restore=false){
+ if(frozen||!frame)return
+ const previous=await local('model')
+ if(!previous?.file)throw Error('当前模型尚未保存')
+ if(!restore&&previous.digest===next.digest){msg('所选文件已是当前模型');return}
+ if(!confirm(restore?'恢复上次更换前的模型与布局？会备份当前版本，账单保持不变。':'确认换成这份可信的本机模型？会保留原布局记录，并备份更换前的版本。'))return
+ const base=await db
+ const state=await new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>{window.removeEventListener('message',receive);reject(Error('没有收到当前布局，请稍后重试'))},5000)
+  function receive(e){
+   if(e.source!==frame.contentWindow||e.data?.kind!=='modelBackup'||typeof e.data.text!=='string')return
+   clearTimeout(timeout);window.removeEventListener('message',receive)
+   resolve(e.data.text)
+  }
+  window.addEventListener('message',receive)
+  frame.contentWindow.postMessage('model-backup','*')
+ })
+ frozen=true
+ try{
+  await pending
+  const chosen=restore?next.entry:next
+  await new Promise((resolve,reject)=>{
+   const t=base.transaction('local','readwrite'),s=t.objectStore('local')
+   t.oncomplete=resolve;t.onabort=()=>reject(t.error)
+   s.put({entry:previous,state},'lastModel')
+   s.put(chosen,'model')
+   s.put(restore?next.state:state,'state')
+  })
+  location.reload()
+ }catch(e){frozen=false;throw e}
+}
+async function restoreModel(){
+ try{
+  const backup=await local('lastModel')
+  if(!backup?.entry?.file)return msg('还没有旧模型备份')
+  await swapModel(backup,true)
+ }catch{msg('恢复失败，已保留当前数据')}
+}
+
 function sendSave(ok){frame?.contentWindow.postMessage({saved:ok},'*')}
 window.addEventListener('message',e=>{
  if(!frame||e.source!==frame.contentWindow||!e.data)return
@@ -60,6 +101,7 @@ window.addEventListener('message',e=>{
  if(kind==='ready'){shown=true;el('intro').hidden=true;return}
  if(kind==='check'){check(true);return}
  if(typeof text!=='string')return
+ if(frozen)return
  if(kind==='save'&&text.length<2000000){
   latest=text;pending=local('state',text)
   pending.then(()=>sendSave(true),()=>{sendSave(false);msg('本机存储不足，请导出布局')})
@@ -78,8 +120,9 @@ async function openModel(file,known){
  const state=await local('state')
  let page=new TextDecoder().decode(buffer)
  if(!page.includes('function startPad()')||!page.includes('function importData(a)')||!page.includes('const hostBridge=')||!page.includes("connect-src 'none'")||!page.includes('startPad();draw();'))throw Error('请选择兼容的离线 HTML 文件，请勿选择布局 JSON 或下载说明页。')
+ if(frame&&!known)return swapModel({file,digest})
  if(!known&&!window.confirm('只打开你信任的离线模型。文件包含本地运行的脚本，确认这是你自己的离线版吗？'))return
- const bridge="const hostBridge={postMessage:m=>parent.postMessage(m,'*')};window.addEventListener('message',e=>{if(e.source!==parent)return;if(e.data==='save-now')writeSnapshot();else if(typeof e.data?.saved==='boolean')window.boyaSaved(e.data.saved)})"
+ const bridge="const hostBridge={postMessage:m=>parent.postMessage(m,'*')};window.addEventListener('message',e=>{if(e.source!==parent)return;if(e.data==='save-now')writeSnapshot();else if(e.data==='model-backup')parent.postMessage({kind:'modelBackup',text:JSON.stringify(data())},'*');else if(typeof e.data?.saved==='boolean')window.boyaSaved(e.data.saved)})"
  page=page.replace(/^const hostBridge=.*$/m,()=>bridge)
  .replace('<span>本机离线版 · 设备模拟</span>', '<button onclick="parent.postMessage({kind:&quot;check&quot;},&quot;*&quot;)">检查更新 · '+version+'</button>')
  .replace('startPad();draw();',()=> 'window.__boyaState='+JSON.stringify(state||'').replaceAll('<','\\u003c')+';startPad();draw();parent.postMessage({kind:"ready"},"*");')
@@ -89,7 +132,7 @@ async function openModel(file,known){
  navigator.storage?.persist?.().catch(()=>{})
  frame=document.createElement('iframe');frame.title='3D 空间';frame.setAttribute('sandbox','allow-scripts allow-downloads')
  frame.srcdoc=dashboardPage(page);makeBoard(frame)
- setTimeout(()=>{if(!shown)msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载')},12000)
+ setTimeout(()=>{if(!shown)local('lastModel').then(v=>v?msg('模型未启动，可恢复上次备份',restoreModel,'恢复旧版'):msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载'))},12000)
 }
 el('pick').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
@@ -287,7 +330,7 @@ function insideBoard(){
  small()
  let last=''
  function sync(){
-  let info={kind:'board',plan:frame==='plan',clean,scenes:scenes.map(s=>s[0]),active:nowScene,
+  let info={kind:'board',supportsWalk:typeof window.showFitout==='function',walking:!!window.isFitout?.(),plan:frame==='plan',clean,scenes:scenes.map(s=>s[0]),active:nowScene,
    zones:lights.map(l=>[l.name,l.on]),lamps:lights.filter(l=>l.on).length,total:lights.length,
    ac:acs.map(a=>[a.name,a.on?a.mode+' · '+a.temp+'°C':'已关闭',a.on]),
    curtain:curtains.map(c=>[c.name,c.layers.map(l=>Math.round(l.target*100)+'%').join(' / '),c.layers.some(l=>l.target>0)]),
@@ -297,7 +340,8 @@ function insideBoard(){
  window.addEventListener('message',e=>{
   if(e.source!==parent||!e.data?.cmd)return
   let {cmd,arg}=e.data
-  if(cmd==='zone'&&lights[arg])setLamp(lights[arg],!lights[arg].on)
+  if(cmd==='fitout'&&window.showFitout){interruptView();window.showFitout()}
+  else if(cmd==='zone'&&lights[arg])setLamp(lights[arg],!lights[arg].on)
   else if(cmd==='scene')setScene(arg)
   else if(cmd==='plan')cameraTo(topView)
   else if(cmd==='iso')cameraTo(reset)
@@ -337,17 +381,18 @@ const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
 ][n]+'"/></svg>'
 function makeBoard(frame){
  const style=document.createElement('style');style.textContent=boardCSS;document.head.insertBefore(style,skin)
+ const walkStyle=document.createElement('style');walkStyle.textContent='#board #viewButtons #fitout{width:auto;padding:0 17px;border-radius:28px;white-space:nowrap}@media(max-width:610px){#board #viewButtons #fitout{position:absolute;right:0;top:52px;font-size:12px;height:38px;min-height:38px}#board #stage{top:124px}}';document.head.append(walkStyle)
  document.body.classList.add('dashboard')
  const b=document.createElement('div');b.id='board'
  const ico=(path)=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'
  const glyphs=[icon(0),ico('M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z'),icon(8),ico('M3 6H8M12 6H21M3 18H13M17 18H21M8 4H12V8H8ZM13 16H17V20H13Z')]
  const names=['全屋','设备','用电','设置']
  b.innerHTML='<header class="bar"><div class="row"><svg class="brandmark" viewBox="0 0 32 36" aria-hidden="true"><path d="M2 14 16 4l14 10v16H19V20h-6v10H2z"/><path d="m7 16 9-6 9 6" opacity=".45"/></svg><div><h1 id="pageTitle">我的家</h1><small><i class="dot"></i>本机模拟　<span id="countText"></span></small></div></div>'+
- '<div class="row" id="viewButtons"><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
+ '<div class="row" id="viewButtons"><button id="fitout" data-c="fitout" hidden>硬装巡览</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
  '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
- '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
+ '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择新版 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
  '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>未连接 · 手动录入</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
@@ -386,6 +431,9 @@ function makeBoard(frame){
   el('localstatus').textContent='v'+version+' · '+el('status').textContent.split(' · ')[0]
  }
  tick();setInterval(tick,5000)
+ el('swapModel').onclick=()=>el('pick').click()
+ el('prevModel').onclick=restoreModel
+ local('lastModel').then(old=>el('prevModel').hidden=!old)
  el('upgradeCheck').onclick=()=>check(true)
  const deviceAdapter={execute:(cmd,arg)=>frame.contentWindow.postMessage({cmd,arg},'*'),preview:detail=>window.dispatchEvent(new CustomEvent('home:local-intent',{detail}))}
  b.onclick=e=>{let t=e.target.closest('[data-tab]');if(t)return tab(+t.dataset.tab);let a=e.target.closest('[data-c]');if(a)deviceAdapter.execute(a.dataset.c,Number(a.dataset.i))}
@@ -401,6 +449,10 @@ function makeBoard(frame){
   }
   if(d.kind==='intent')return deviceAdapter.preview(d.payload)
   if(d.kind!=='board')return
+  el('fitout').hidden=!d.supportsWalk
+  el('fitout').textContent=d.walking?'退出巡览':'硬装巡览'
+  if(d.supportsWalk)el('modelEdition').textContent='已支持硬装巡览 · 更换前自动备份'
+  el('fitout').setAttribute('aria-pressed',!!d.walking)
   const count=d.lamps+' / '+d.total+' 盏亮灯'
   el('countText').textContent=count
   for(let v of ['iso','plan','clean'])el(v).classList.toggle('active',!!(v==='clean'?d.clean:v==='plan'?d.plan:!d.plan))
