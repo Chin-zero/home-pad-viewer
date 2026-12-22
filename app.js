@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.5.0'
+const version='1.7.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -287,6 +287,75 @@ function insideBoard(){
  window.addEventListener('home:preview',e=>parent.postMessage({kind:'intent',payload:e.detail},'*'))
 
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+ // Expand light names only into unoccupied space. A pin never moves to make room for its text.
+ const positionPins=layoutPins
+ const pinStyles=document.createElement('style')
+ pinStyles.textContent=`
+ body.pad #labels button.pin.light.withName{display:flex;align-items:center;justify-content:center;gap:4px;width:var(--labelW);min-height:44px;padding:0;color:#f2f4f6;font:500 12px/1.1 system-ui,-apple-system,sans-serif;isolation:isolate}
+ body.pad #labels button.pin.light.withName[hidden]{display:none}
+ body.pad #labels .pin.light.withName::before{content:"";position:absolute;inset:7px 0;border-radius:18px;background:#0d1018bf;box-shadow:inset 0 1px .5px #ffffff27,0 3px 12px #0002;-webkit-backdrop-filter:blur(13px) saturate(140%);backdrop-filter:blur(13px) saturate(140%);z-index:-1}
+ body.pad #labels .pin.light.withName::after{content:attr(data-lamp);pointer-events:none}
+ body.pad #labels button.pin.light.withName.lit{color:#392912}
+ body.pad #labels .pin.light.lit.withName::before{background:#ffe2a8ed;box-shadow:inset 0 1px 1px #fff6,0 2px 14px #c7863a44}
+ body.pad #labels button.pin.light.withName svg{width:15px;height:15px;padding:0;background:none;color:inherit;box-shadow:none}
+ @media(prefers-reduced-motion:no-preference){
+ body.pad #labels .pin.light.withName::before{transition:background-color .23s,box-shadow .3s}
+ body.pad #labels .pin.light.withName::after{animation:labelIn .19s ease-out}
+ @keyframes labelIn{from{opacity:0;transform:translateX(-3px)}to{opacity:1;transform:none}}
+ }`
+ document.head.append(pinStyles)
+ for(const l of lights){
+  l.tag.dataset.lamp=l.name+'灯'
+  l.tag.style.setProperty('--labelW',(40+l.tag.dataset.lamp.length*13)+'px')
+ }
+ let showNames=false
+ layoutPins=function(){
+  positionPins()
+  showNames=Z>=(showNames?1.16:1.25)
+  const rects=[]
+  if(showNames){
+   for(const d of [...allDevices,...names]){
+    const b=d.tag
+    if(b.hidden)continue
+    const label=b.classList.contains('tag')
+    rects.push({d,x:parseFloat(b.style.left),y:parseFloat(b.style.top),width:label?16+d.name.length*12:44,height:label?24:44})
+   }
+  }
+  for(const l of lights){
+   const r=rects.find(v=>v.d===l)
+   const width=40+l.tag.dataset.lamp.length*13
+   const ok=!!r&&r.x>=width/2+4&&r.x<=innerWidth-width/2-4&&!rects.some(v=>v!==r&&Math.abs(v.y-r.y)<(v.height+44)/2+2&&Math.abs(v.x-r.x)<(v.width+width)/2+4)
+   l.tag.classList.toggle('withName',ok)
+   if(ok)r.width=width
+  }
+ }
+
+ // Only interpolate emitted light. Toggle state, scene selection and device intents stay immediate.
+ const lightFades=new Map(),paintNow=paint
+ paint=function(...args){
+  const before=lights.map(l=>[l.light.intensity,l.glow.material.opacity])
+  paintNow(...args)
+  lightFades.clear()
+  if(reduced.matches||document.hidden||focusMode||picked)return
+  const time=performance.now()
+  lights.forEach((l,i)=>{
+   const [power,alpha]=before[i],target=l.light.intensity,opacity=l.glow.material.opacity
+   if(power===target&&alpha===opacity)return
+   lightFades.set(l,{power,alpha,target,opacity,time})
+   l.light.intensity=power;l.glow.material.opacity=alpha;l.glow.visible=true
+  })
+ }
+ function stepLight(now){
+  if(!lightFades.size)return
+  for(const [l,v] of lightFades){
+   const t=focusMode||reduced.matches?1:Math.max(0,Math.min(1,(now-v.time)/260))
+   const f=t*t*(3-2*t)
+   l.light.intensity=v.power*(1-f)+v.target*f
+   l.glow.material.opacity=v.alpha*(1-f)+v.opacity*f
+   if(t===1){lightFades.delete(l);l.glow.visible=l.on&&!focusMode}
+  }
+  dirty=true
+ }
  let glide=null
  function cameraTo(action){
   const src={A,E,Z,tx,tz,ty},scale=orthoScale
@@ -298,6 +367,7 @@ function insideBoard(){
   window.stepView(glide.start)
  }
  window.stepView=now=>{
+  stepLight(now)
   if(!glide)return
   const {src,dest,start}=glide
   const p=Math.max(0,Math.min(1,(now-start)/530))
@@ -318,7 +388,7 @@ function insideBoard(){
  const mini=()=>document.body.classList.contains('mini')
  const send=o=>parent.postMessage(o,'*')
  const back=document.createElement('button')
- back.textContent='‹ 返回总览'
+ back.className='returnHome';back.textContent='‹ 返回总览'
  back.style.cssText='position:fixed;top:calc(78px + env(safe-area-inset-top));left:14px;z-index:99;border-radius:20px;padding:10px 14px;background:#181b21a8;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);color:white;min-height:44px'
  document.body.append(back)
  window.goWide=()=>{if(mini()){interruptView();document.body.classList.remove('mini');back.hidden=false;send({kind:'wide'});dirty=true}}
@@ -330,7 +400,7 @@ function insideBoard(){
  small()
  let last=''
  function sync(){
-  let info={kind:'board',supportsWalk:typeof window.showFitout==='function',walking:!!window.isFitout?.(),plan:frame==='plan',clean,scenes:scenes.map(s=>s[0]),active:nowScene,
+  let info={kind:'board',mounts:typeof window.mountPlan==='function',plan:frame==='plan',clean,scenes:scenes.map(s=>s[0]),active:nowScene,
    zones:lights.map(l=>[l.name,l.on]),lamps:lights.filter(l=>l.on).length,total:lights.length,
    ac:acs.map(a=>[a.name,a.on?a.mode+' · '+a.temp+'°C':'已关闭',a.on]),
    curtain:curtains.map(c=>[c.name,c.layers.map(l=>Math.round(l.target*100)+'%').join(' / '),c.layers.some(l=>l.target>0)]),
@@ -340,13 +410,13 @@ function insideBoard(){
  window.addEventListener('message',e=>{
   if(e.source!==parent||!e.data?.cmd)return
   let {cmd,arg}=e.data
-  if(cmd==='fitout'&&window.showFitout){interruptView();window.showFitout()}
+  if(cmd==='mounts'&&window.mountPlan){interruptView();const restore=mini();window.goWide();window.mountPlan(restore?()=>{document.body.classList.add('mini');back.hidden=true;send({kind:'back'});dirty=true}:undefined)}
   else if(cmd==='zone'&&lights[arg])setLamp(lights[arg],!lights[arg].on)
   else if(cmd==='scene')setScene(arg)
   else if(cmd==='plan')cameraTo(topView)
   else if(cmd==='iso')cameraTo(reset)
   else if(cmd==='clean')cleanMode()
-  else{window.goWide()
+  else if(['control','edit','tv','ac','curtain','wide'].includes(cmd)){window.goWide()
    if(cmd==='control')panel()
    if(cmd==='edit')editMode()
    if(cmd==='tv')showDevice(tv)
@@ -358,6 +428,8 @@ function insideBoard(){
  sync();setInterval(sync,600)
 }
 function dashboardPage(p){
+ // v1.5 embedded an extra entry in its own control sheet. Leave the stored file intact.
+ p=p.replace(/^const walkButton=document\.createElement\('button'\)\r?\nwalkButton\.textContent=[^\n]*\n\$\('side'\)\.append\(walkButton\)\r?$/m,'')
  return p.replace("function loop(now){","function loop(now){window.stepView?.(now);").replace("orthoScale=px*Z+","orthoScale=(window.viewScale?.(px*Z)??px*Z)+").replace('</style>',"body.pad:not(.mini){background:radial-gradient(ellipse at 15% 0%,#425976,#1a2c44 55%,#0f1929)!important}\nbody.pad :is(#device,#side,#nav,#scenes,#menu,#shortcuts,#editbar,#sky){background:linear-gradient(150deg,#edf6ff11,transparent 70%),#112039c9!important;-webkit-backdrop-filter:blur(22px) saturate(145%);backdrop-filter:blur(22px) saturate(145%);box-shadow:inset 0 1px 1px #ffffff24,0 18px 54px #06132640;border:1px solid #e0eeff2e}\nbody.pad #device,body.pad #side{border-radius:26px}\n@media(prefers-reduced-motion:no-preference){\nbody.pad :is(#device,#side,#sky,#editbar):not([hidden]){animation:unfold .34s cubic-bezier(.18,.85,.2,1)}\nbody.pad button,body.pad .pin svg{transition:background-color .22s,color .22s,box-shadow .3s,border-color .26s}\n@keyframes unfold{from{opacity:0;translate:0 13px;scale:.985}to{opacity:1;translate:0;scale:1}}\n}"+surfaceCSS+"\n body.pad:not(.mini){background:#15242f var(--ambient) center/100% 100% no-repeat!important}\n body.pad :is(#device,#side,#nav,#scenes,#menu,#shortcuts,#editbar,#sky){\n background:var(--glaze),#080a0e60!important;-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost);box-shadow:var(--edge);border:1px solid #ffffff06}\n body.pad #device,body.pad #side{border-radius:29px;background:var(--glaze),#0c0d10a1!important}\n body.pad #device .row.lens-track{position:relative;isolation:isolate;gap:3px;padding:3px;background:#06070a38;border-radius:24px;border:0}\n body.pad #device .row.lens-track button,body.pad #scenes.lens-track button{background:transparent!important;border:0;box-shadow:none;border-radius:21px;padding:6px 3px}\n body.pad #scenes.lens-track button{padding:0 10px}\n body.pad #device .row.lens-track button.active,body.pad #scenes.lens-track button.active{color:#fff;font-weight:530}\n body.pad #device .row.lens-track .lens{background-color:#ffffff17}\n @media(max-width:700px){body.pad #scenes.lens-track button{padding:0 6px}}\n @media(prefers-reduced-transparency:reduce){body.pad :is(#device,#side,#nav,#scenes,#menu,#shortcuts,#editbar,#sky){background:#182933!important}}\n\nbody.pad #labels .pin svg{height:30px;width:30px;padding:6px;background:#0b0e14ad;border:0;box-shadow:0 2px 8px #0002,inset 0 1px .5px #ffffff20}\nbody.pad #labels .pin.lit svg{color:#ffedc6;background:#694623b8;box-shadow:0 1px 8px #ffdc8633,inset 0 1px 1px #ffffff29}\nbody.pad #labels .pin.ac.lit svg,body.pad #labels .pin.tv.lit svg{background:#184652d9}\nbody.pad #labels .pin.ac.warm.lit svg{background:#773f24cd}\nbody.pad #labels .pin svg,body.pad #nav button svg{stroke-width:1.6}body.pad header{background:#181b2180!important;border:0!important;box-shadow:var(--edge);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)}\nbody.pad #nav button:active,body.pad #device button:active{scale:.96}\nbody.pad #stage canvas{filter:brightness(.92) contrast(1.055) saturate(.82)}\nbody.pad.mini #stage canvas{filter:brightness(.91) contrast(1.08) saturate(.83) drop-shadow(0 12px 12px #0004)}\n"+'body.mini #labels{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-height:none!important}body.mini{background:transparent!important}body.mini :is(header,#nav,#menu,#shortcuts,#hint,#offline,#corner,#orient,#scenes,#dineStart){display:none!important}</style>')
  .replaceAll('function showDevice(d,from=false){','function showDevice(d,from=false){window.goWide?.();')
  .replace('if(editing)btm=Math.max','if(document.body.classList.contains("mini")){top=10;btm=10}if(editing)btm=Math.max')
@@ -380,15 +452,14 @@ const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
 ][n]+'"/></svg>'
 function makeBoard(frame){
- const style=document.createElement('style');style.textContent=boardCSS;document.head.insertBefore(style,skin)
- const walkStyle=document.createElement('style');walkStyle.textContent='#board #viewButtons #fitout{width:auto;padding:0 17px;border-radius:28px;white-space:nowrap}@media(max-width:610px){#board #viewButtons #fitout{position:absolute;right:0;top:52px;font-size:12px;height:38px;min-height:38px}#board #stage{top:124px}}';document.head.append(walkStyle)
+ const style=document.createElement('style');style.textContent=boardCSS+'#board #viewButtons #mounts{font-size:14px;white-space:nowrap} @media(max-width:550px){#board #viewButtons #mounts{position:absolute;right:4px;top:54px;z-index:4}}';document.head.insertBefore(style,skin)
  document.body.classList.add('dashboard')
  const b=document.createElement('div');b.id='board'
  const ico=(path)=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'
  const glyphs=[icon(0),ico('M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z'),icon(8),ico('M3 6H8M12 6H21M3 18H13M17 18H21M8 4H12V8H8ZM13 16H17V20H13Z')]
  const names=['全屋','设备','用电','设置']
  b.innerHTML='<header class="bar"><div class="row"><svg class="brandmark" viewBox="0 0 32 36" aria-hidden="true"><path d="M2 14 16 4l14 10v16H19V20h-6v10H2z"/><path d="m7 16 9-6 9 6" opacity=".45"/></svg><div><h1 id="pageTitle">我的家</h1><small><i class="dot"></i>本机模拟　<span id="countText"></span></small></div></div>'+
- '<div class="row" id="viewButtons"><button id="fitout" data-c="fitout" hidden>硬装巡览</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
+ '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位" hidden>点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
  '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
@@ -449,10 +520,7 @@ function makeBoard(frame){
   }
   if(d.kind==='intent')return deviceAdapter.preview(d.payload)
   if(d.kind!=='board')return
-  el('fitout').hidden=!d.supportsWalk
-  el('fitout').textContent=d.walking?'退出巡览':'硬装巡览'
-  if(d.supportsWalk)el('modelEdition').textContent='已支持硬装巡览 · 更换前自动备份'
-  el('fitout').setAttribute('aria-pressed',!!d.walking)
+  el('mounts').hidden=!d.mounts
   const count=d.lamps+' / '+d.total+' 盏亮灯'
   el('countText').textContent=count
   for(let v of ['iso','plan','clean'])el(v).classList.toggle('active',!!(v==='clean'?d.clean:v==='plan'?d.plan:!d.plan))
