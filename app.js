@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.7.0'
+const version='1.7.1'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -459,7 +459,7 @@ function makeBoard(frame){
  const glyphs=[icon(0),ico('M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z'),icon(8),ico('M3 6H8M12 6H21M3 18H13M17 18H21M8 4H12V8H8ZM13 16H17V20H13Z')]
  const names=['全屋','设备','用电','设置']
  b.innerHTML='<header class="bar"><div class="row"><svg class="brandmark" viewBox="0 0 32 36" aria-hidden="true"><path d="M2 14 16 4l14 10v16H19V20h-6v10H2z"/><path d="m7 16 9-6 9 6" opacity=".45"/></svg><div><h1 id="pageTitle">我的家</h1><small><i class="dot"></i>本机模拟　<span id="countText"></span></small></div></div>'+
- '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位" hidden>点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
+ '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位">点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
  '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
@@ -473,6 +473,18 @@ function makeBoard(frame){
  const viewLens=lensTrack(b.querySelector('#viewButtons .pills'),{drag:true})
  const sceneLens=lensTrack(el('scenegrid'))
  let previous=-1
+ let supportsMounts=null
+ function requestMounts(){
+  if(supportsMounts===true){deviceAdapter.execute('mounts');return}
+  if(supportsMounts===null){msg('正在读取模型，请稍后再试');return}
+  tab(3)
+  el('swapModel').focus({preventScroll:true})
+  msg('当前户型文件不含安装点位。请选择新版模型 HTML，原布局将自动备份。',()=>el('pick').click(),'选择新版模型')
+  const later=document.createElement('button')
+  later.textContent='稍后'
+  later.onclick=()=>el('alerts').replaceChildren()
+  el('alerts').append(later)
+ }
  const motionOK=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches
  function reveal(node,direction=0){
   if(!motionOK()||!node.animate)return
@@ -507,7 +519,7 @@ function makeBoard(frame){
  local('lastModel').then(old=>el('prevModel').hidden=!old)
  el('upgradeCheck').onclick=()=>check(true)
  const deviceAdapter={execute:(cmd,arg)=>frame.contentWindow.postMessage({cmd,arg},'*'),preview:detail=>window.dispatchEvent(new CustomEvent('home:local-intent',{detail}))}
- b.onclick=e=>{let t=e.target.closest('[data-tab]');if(t)return tab(+t.dataset.tab);let a=e.target.closest('[data-c]');if(a)deviceAdapter.execute(a.dataset.c,Number(a.dataset.i))}
+ b.onclick=e=>{let t=e.target.closest('[data-tab]');if(t)return tab(+t.dataset.tab);let a=e.target.closest('[data-c]');if(a?.dataset.c==='mounts')return requestMounts();if(a)deviceAdapter.execute(a.dataset.c,Number(a.dataset.i))}
  window.addEventListener('message',e=>{
   if(e.source!==frame.contentWindow||!e.data)return
   const d=e.data
@@ -520,7 +532,11 @@ function makeBoard(frame){
   }
   if(d.kind==='intent')return deviceAdapter.preview(d.payload)
   if(d.kind!=='board')return
-  el('mounts').hidden=!d.mounts
+  if(supportsMounts!==!!d.mounts){
+   supportsMounts=!!d.mounts
+   el('mounts').title=supportsMounts?'查看安装点位':'安装点位 · 需更新户型文件'
+   el('modelEdition').textContent=supportsMounts?'已载入安装点位 · 更换前自动备份':'当前户型未包含安装点位，请更新模型 HTML'
+  }
   const count=d.lamps+' / '+d.total+' 盏亮灯'
   el('countText').textContent=count
   for(let v of ['iso','plan','clean'])el(v).classList.toggle('active',!!(v==='clean'?d.clean:v==='plan'?d.plan:!d.plan))
