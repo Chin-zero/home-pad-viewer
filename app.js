@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.7.1'
+const version='1.8.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -113,6 +113,65 @@ window.addEventListener('message',e=>{
   },'保存到文件')
  }
 })
+async function readModelFile(file){
+ if(file.size>10000000)throw Error('请选 10 MB 以内的模型包')
+ const buf=await file.arrayBuffer(),v=new DataView(buf)
+ const u16=p=>v.getUint16(p,true),u32=p=>v.getUint32(p,true)
+ if(buf.byteLength<4||u32(0)!==0x04034b50){
+  if(file.size>5000000||/\.zip$/i.test(file.name))throw Error('请选择完整的模型 ZIP 或 HTML 文件')
+  return file
+ }
+ const invalid=()=>{throw Error('模型包不完整，请重新下载 ZIP')}
+ let end=buf.byteLength-22
+ for(;end>=Math.max(0,buf.byteLength-65557);end--)if(u32(end)===0x06054b50&&end+22+u16(end+20)===buf.byteLength)break
+ if(end<0||end<buf.byteLength-65557||u16(end+4)||u16(end+6))invalid()
+ const count=u16(end+10),dir=u32(end+16)
+ if(count>512||dir+u32(end+12)!==end)invalid()
+ let entry=null,pos=dir
+ for(let n=0;n<count;n++){
+  if(pos+46>end||u32(pos)!==0x02014b50)invalid()
+  const len=u16(pos+28),next=pos+46+len+u16(pos+30)+u16(pos+32)
+  if(next>end)invalid()
+  const path=new TextDecoder().decode(new Uint8Array(buf,pos+46,len))
+  if(/^(?:[\w.-]+\/)?BoyaHome\.html$/i.test(path)){
+   if(entry!==null)invalid()
+   entry=pos
+  }
+  pos=next
+ }
+ if(entry===null)throw Error('没找到 BoyaHome.html，请选择完整的模型包，不要选择 Swift 工程')
+ const local=u32(entry+42),size=u32(entry+24),packed=u32(entry+20),method=u16(entry+10)
+ if(size>5000000||!size||local+30>dir||u32(local)!==0x04034b50||u16(entry+8)&1||u16(local+8)!==method)invalid()
+ const start=local+30+u16(local+26)+u16(local+28)
+ if(start+packed>dir)invalid()
+ const part=file.slice(start,start+packed),out=new Uint8Array(size)
+ if(method===0){
+  if(size!==packed)invalid()
+  out.set(new Uint8Array(await part.arrayBuffer()))
+ }else if(method===8){
+  let stream
+  try{stream=new DecompressionStream('deflate-raw')}catch{throw Error('此系统请在「文件」里轻点 ZIP 解压，再导入 BoyaHome.html')}
+  const reader=part.stream().pipeThrough(stream).getReader()
+  let offset=0
+  try{
+   for(;;){
+    const {done,value}=await reader.read()
+    if(done)break
+    if(offset+value.length>size){await reader.cancel();invalid()}
+    out.set(value,offset);offset+=value.length
+   }
+  }catch{invalid()}
+  if(offset!==size)invalid()
+ }else invalid()
+ let crc=-1
+ for(const byte of out){crc^=byte;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+ if(((~crc)>>>0)!==u32(entry+16))invalid()
+ return new File([out],'BoyaHome.html',{type:'text/html'})
+}
+function archiveURL(page){
+ const repo=page.slice(0,2048).match(/<meta name="model-repository" content="([a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)">/)?.[1]
+ return repo?'https://github.com/'+repo+'/archive/refs/heads/main.zip':null
+}
 async function openModel(file,known){
  const buffer=await file.arrayBuffer()
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),v=>v.toString(16).padStart(2,'0')).join('')
@@ -131,12 +190,14 @@ async function openModel(file,known){
  await local('model',{file,digest})
  navigator.storage?.persist?.().catch(()=>{})
  frame=document.createElement('iframe');frame.title='3D 空间';frame.setAttribute('sandbox','allow-scripts allow-downloads')
- frame.srcdoc=dashboardPage(page);makeBoard(frame)
+ frame.srcdoc=dashboardPage(page);makeBoard(frame,archiveURL(page))
  setTimeout(()=>{if(!shown)local('lastModel').then(v=>v?msg('模型未启动，可恢复上次备份',restoreModel,'恢复旧版'):msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载'))},12000)
 }
+el('pick').accept='.zip,application/zip,application/x-zip-compressed,.html,text/html'
+el('install').textContent='选择下载的 ZIP 模型包，无需解压。也可使用原来的 HTML 文件。'
 el('pick').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
- try{if(file.size>5000000)throw Error('文件过大，请选择完整的离线版 HTML');await openModel(file)}
+ try{await openModel(await readModelFile(file))}
  catch(err){msg(err.message)}e.target.value=''
 }
 local('model').then(entry=>entry&&openModel(entry.file,entry.digest)).catch(err=>msg('无法打开本地模型 · '+err.message))
@@ -451,7 +512,7 @@ const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
 'M3 16L10 9L14 13L21 5M3 21H21',
 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
 ][n]+'"/></svg>'
-function makeBoard(frame){
+function makeBoard(frame,downloadURL){
  const style=document.createElement('style');style.textContent=boardCSS+'#board #viewButtons #mounts{font-size:14px;white-space:nowrap} @media(max-width:550px){#board #viewButtons #mounts{position:absolute;right:4px;top:54px;z-index:4}}';document.head.insertBefore(style,skin)
  document.body.classList.add('dashboard')
  const b=document.createElement('div');b.id='board'
@@ -463,7 +524,7 @@ function makeBoard(frame){
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
  '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
- '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择新版 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
+ '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择 ZIP 或 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
  '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>未连接 · 手动录入</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
@@ -479,7 +540,7 @@ function makeBoard(frame){
   if(supportsMounts===null){msg('正在读取模型，请稍后再试');return}
   tab(3)
   el('swapModel').focus({preventScroll:true})
-  msg('当前户型文件不含安装点位。请选择新版模型 HTML，原布局将自动备份。',()=>el('pick').click(),'选择新版模型')
+  msg('当前户型文件不含安装点位。请选择新版模型 ZIP 或 HTML，原布局将自动备份。',()=>el('pick').click(),'选择新版模型')
   const later=document.createElement('button')
   later.textContent='稍后'
   later.onclick=()=>el('alerts').replaceChildren()
@@ -514,6 +575,16 @@ function makeBoard(frame){
   el('localstatus').textContent='v'+version+' · '+el('status').textContent.split(' · ')[0]
  }
  tick();setInterval(tick,5000)
+ if(downloadURL){
+  const row=document.createElement('div')
+  row.className='bar'
+  row.innerHTML='<div>私人模型包<br><small>登录 GitHub 下载 ZIP，再点「更新模型」选择文件</small></div>'
+  const link=document.createElement('a')
+  link.href=downloadURL;link.target='_blank';link.rel='noopener noreferrer'
+  link.style.cssText='color:var(--gold);background:#ffffff0e;text-decoration:none;white-space:nowrap;padding:13px 16px;border-radius:24px;display:inline-block'
+  link.textContent='下载最新版'
+  row.append(link);el('swapModel').closest('.bar').after(row)
+ }
  el('swapModel').onclick=()=>el('pick').click()
  el('prevModel').onclick=restoreModel
  local('lastModel').then(old=>el('prevModel').hidden=!old)
@@ -535,7 +606,7 @@ function makeBoard(frame){
   if(supportsMounts!==!!d.mounts){
    supportsMounts=!!d.mounts
    el('mounts').title=supportsMounts?'查看安装点位':'安装点位 · 需更新户型文件'
-   el('modelEdition').textContent=supportsMounts?'已载入安装点位 · 更换前自动备份':'当前户型未包含安装点位，请更新模型 HTML'
+   el('modelEdition').textContent=supportsMounts?'已载入安装点位 · 可直接导入 ZIP':'当前户型未包含安装点位，请更新模型 ZIP 或 HTML'
   }
   const count=d.lamps+' / '+d.total+' 盏亮灯'
   el('countText').textContent=count
