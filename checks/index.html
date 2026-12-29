@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>用电同步测试 · 我的家</title>
+<style>*{box-sizing:border-box}html{background:#0a0d11;color:#f4f7fb;font:16px system-ui}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 24% 15%,#243849,transparent 60%)}main{width:min(92%,720px);padding:clamp(17px,4vw,40px);border-radius:32px;background:linear-gradient(150deg,#ffffff10,#ffffff03);box-shadow:inset 0 1px #ffffff19,0 36px 64px #0004}header,section,#bars{display:flex;justify-content:space-between;align-items:center;gap:10px}b{font-size:13px;color:#fbd99e}small,p{color:#b9c3d0;line-height:1.7;font-size:14px}strong{font-size:clamp(22px,5vw,36px);display:block;font-weight:500}h1{font-size:22px;margin:0}section{margin:30px 0}button{background:#ffffff17;color:white;border:none;padding:13px 19px;border-radius:30px;font-size:15px}#bars>div{flex:1;text-align:center;font-size:13px}i{display:block;margin:8px auto;width:56%;background:linear-gradient(#c0dcff,#557eac);border-radius:8px}#bars{align-items:end;gap:2px}#state{margin-top:26px}</style>
+<main><header><h1>用电同步测试</h1><b>虚构数据 · 未连接国网</b></header>
+<p>打开或切回此页时自动读取云端样例。不会读写家庭账本。</p>
+<section><div><small>样例余额（元）</small><strong id="money">—</strong></div><div><small>已记录（度）</small><strong id="sum">—</strong></div><div><small>有记录（天）</small><strong id="days">—</strong></div></section>
+<div id="bars"></div><p id="dates"></p><p id="state" role="status"></p><button id="again">重新检测</button>
+</main><script>
+const ui=id=>document.getElementById(id)
+function parseFeed(data){
+ const dateOk=d=>typeof d==='string'&&/^20\d\d-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d)
+ if(data.kind!=='demo-only'||!dateOk(data.balance.date)||!Number.isFinite(data.balance.yuan)||!Array.isArray(data.daily)||!data.daily.length||data.daily.length>31)throw Error()
+ const m=new Map()
+ for(const [d,n] of data.daily){
+ if(!dateOk(d)||!Number.isFinite(n)||n<0||m.has(d))throw Error()
+ m.set(d,n)
+ }
+ const end=[...m.keys()].sort().pop()
+ const week=Array.from({length:7},(_,i)=>{const d=new Date(Date.parse(end)-(6-i)*86400000).toISOString().slice(0,10);return [d,m.get(d)]})
+ return {end,week,balance:data.balance}
+}
+async function read(){
+ if(ui('again').disabled)return
+ ui('again').disabled=true
+ ui('state').textContent='正在读取测试数据…'
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),12000)
+ try{
+ const r=await fetch('./example.json',{cache:'no-store',credentials:'omit',redirect:'error',signal:abort.signal})
+ if(!r.ok)throw Error()
+ const {end,week,balance}=parseFeed(await r.json())
+ const vals=week.map(a=>a[1]).filter(Number.isFinite)
+ ui('money').textContent=balance.yuan.toFixed(2)
+ ui('sum').textContent=vals.reduce((a,b)=>a+b,0).toFixed(2)
+ ui('days').textContent=vals.length+' / 7'
+ ui('bars').replaceChildren(...week.map(([d,v])=>{
+ const cell=document.createElement('div'),bar=document.createElement('i')
+ cell.textContent=v==null?'缺失':v.toFixed(2)
+ bar.style.height=(v==null?0:Math.max(2,110*v/Math.max(1,...vals)))+'px'
+ cell.append(bar,d.slice(-5));return cell
+ }))
+ ui('dates').textContent='样例电量截至 '+end+' · 余额截至 '+balance.date
+ ui('state').textContent='读取成功 · '+new Date().toLocaleTimeString()+(balance.yuan<20?' · 样例余额低于 20 元':'')
+ }catch{ui('state').textContent='读取失败，未更新。请检查网络后重试。'}
+ finally{clearTimeout(timer);ui('again').disabled=false}
+}
+ui('again').onclick=read
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)read()})
+read()
+</script></html>
