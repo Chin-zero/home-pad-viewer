@@ -1,4 +1,4 @@
-const prefix='home-pad-viewer-',rev=prefix+'1.9.0'
+const prefix='home-pad-viewer-',rev=prefix+'1.9.1'
 const files=['./','./controls.js','./app.js','./icon.svg','./manifest.webmanifest']
 self.oninstall=e=>e.waitUntil((async()=>{
   const c=await caches.open(rev)
@@ -11,6 +11,7 @@ self.onactivate=e=>e.waitUntil((async()=>{
 self.onmessage=e=>{if(e.data==='upgrade')e.waitUntil(self.skipWaiting())}
 self.onfetch=e=>{
  if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return
+ if(e.request.url.startsWith(self.registration.scope+'checks/'))return
  const key=e.request.mode==='navigate'?self.registration.scope:e.request
  e.respondWith(caches.open(rev).then(c=>c.match(key)).then(r=>r||fetch(e.request)))
 }
