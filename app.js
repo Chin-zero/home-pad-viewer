@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.9.0'
+const version='1.9.1'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -58,7 +58,7 @@ let frozen=false
 async function swapModel(next,restore=false){
  if(frozen||!frame)return
  const previous=await local('model')
- if(!previous?.file)throw Error('当前模型尚未保存')
+ if(!previous?.file&&!previous?.bytes)throw Error('当前模型尚未保存')
  if(!restore&&previous.digest===next.digest){msg('所选文件已是当前模型');return}
  if(!confirm(restore?'恢复上次更换前的模型与布局？会备份当前版本，账单保持不变。':'确认换成这份可信的本机模型？会保留原布局记录，并备份更换前的版本。'))return
  const base=await db
@@ -89,7 +89,7 @@ async function swapModel(next,restore=false){
 async function restoreModel(){
  try{
   const backup=await local('lastModel')
-  if(!backup?.entry?.file)return msg('还没有旧模型备份')
+  if(!backup?.entry?.file&&!backup?.entry?.bytes)return msg('还没有旧模型备份')
   await swapModel(backup,true)
  }catch{msg('恢复失败，已保留当前数据')}
 }
@@ -173,13 +173,13 @@ function archiveURL(page){
  return repo?'https://github.com/'+repo+'/archive/refs/heads/main.zip':null
 }
 async function openModel(file,known){
- const buffer=await file.arrayBuffer()
+ const buffer=file instanceof ArrayBuffer?file:await file.arrayBuffer()
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),v=>v.toString(16).padStart(2,'0')).join('')
  if(known&&known!==digest)throw Error('本机文件已变化，请重新选择可信的离线副本。')
  const state=await local('state')
  let page=new TextDecoder().decode(buffer)
  if(!page.includes('function startPad()')||!page.includes('function importData(a)')||!page.includes('const hostBridge=')||!page.includes("connect-src 'none'")||!page.includes('startPad();draw();'))throw Error('请选择兼容的离线 HTML 文件，请勿选择布局 JSON 或下载说明页。')
- if(frame&&!known)return swapModel({file,digest})
+ if(frame&&!known)return swapModel({bytes:buffer,digest})
  if(!known&&!window.confirm('只打开你信任的离线模型。文件包含本地运行的脚本，确认这是你自己的离线版吗？'))return
  const bridge="const hostBridge={postMessage:m=>parent.postMessage(m,'*')};window.addEventListener('message',e=>{if(e.source!==parent)return;if(e.data==='save-now')writeSnapshot();else if(e.data==='model-backup')parent.postMessage({kind:'modelBackup',text:JSON.stringify(data())},'*');else if(typeof e.data?.saved==='boolean')window.boyaSaved(e.data.saved)})"
  page=page.replace(/^const hostBridge=.*$/m,()=>bridge)
@@ -187,20 +187,52 @@ async function openModel(file,known){
  .replace('startPad();draw();',()=> 'window.__boyaState='+JSON.stringify(state||'').replaceAll('<','\\u003c')+';startPad();draw();parent.postMessage({kind:"ready"},"*");')
  .replace('</script></html>',()=> '\n'+window.roomControls+'\n</script></html>')
  if(!window.roomControls||!page.includes('kind:"ready"'))throw Error('程序加载失败，请重新打开。')
- await local('model',{file,digest})
+ if(!known||!(file instanceof ArrayBuffer))await local('model',{bytes:buffer,digest})
  navigator.storage?.persist?.().catch(()=>{})
  frame=document.createElement('iframe');frame.title='3D 空间';frame.setAttribute('sandbox','allow-scripts allow-downloads')
  frame.srcdoc=dashboardPage(page);makeBoard(frame,archiveURL(page))
  setTimeout(()=>{if(!shown)local('lastModel').then(v=>v?msg('模型未启动，可恢复上次备份',restoreModel,'恢复旧版'):msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载'))},12000)
 }
 el('pick').accept='.zip,application/zip,application/x-zip-compressed,.html,text/html'
-el('install').textContent='选择下载的 ZIP 模型包，无需解压。也可使用原来的 HTML 文件。'
+el('install').textContent='首次选择一次模型 ZIP 或 HTML。请始终从同一个主屏幕图标进入，后续自动载入。'
 el('pick').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
  try{await openModel(await readModelFile(file))}
  catch(err){msg(err.message)}e.target.value=''
 }
-local('model').then(entry=>entry&&openModel(entry.file,entry.digest)).catch(err=>msg('无法打开本地模型 · '+err.message))
+async function resumeHome(){
+ const intro=el('intro'),pick=el('pick')
+ intro.hidden=true;pick.disabled=true
+ try{
+  const entry=await local('model')
+  if(entry){
+   if(!entry.digest)throw Error('模型校验记录缺失')
+   await openModel(entry.bytes||entry.file,entry.digest)
+  }
+ }catch(err){msg('无法打开本地模型 · '+err.message)}
+ finally{pick.disabled=false;if(!frame)intro.hidden=false;else setTimeout(()=>{if(!shown)intro.hidden=false},12000)}
+}
+function runFeedCheck(){
+ const panel=document.createElement('dialog')
+ panel.style.cssText='padding:0;width:min(94vw,780px);max-height:94dvh;border:0;border-radius:26px;background:#101822;color:white'
+ const close=document.createElement('button')
+ close.textContent=frame?'返回我的家':'关闭测试'
+ close.style.margin='10px 16px'
+ close.onclick=()=>panel.close()
+ const view=document.createElement('iframe')
+ view.setAttribute('sandbox','allow-scripts')
+ view.title='独立用电测试'
+ view.style.cssText='border:0;width:100%;height:min(70dvh,590px);display:block'
+ view.src='./checks/index.html'
+ panel.append(close,view);document.body.append(panel)
+ panel.onclose=()=>panel.remove()
+ panel.showModal()
+}
+const trial=document.createElement('button')
+trial.textContent='仅测试用电 · 无需模型'
+trial.onclick=runFeedCheck
+el('choosePane').append(trial)
+resumeHome().finally(()=>{if(new URLSearchParams(location.search).get('test')==='1')runFeedCheck()})
 
 const boardCSS="\n*{box-sizing:border-box}body.dashboard{display:block;margin:0;background:#0e1117;color:#eef1f6;font:14px/1.5 system-ui,-apple-system,\"Microsoft YaHei\",sans-serif;color-scheme:dark;--gold:#f5cf8c;--muted:#939fb0;--line:#ffffff12;--bg:#191e27;--panel:#222936;-webkit-tap-highlight-color:transparent}\n#board{max-width:1550px;margin:auto;padding:max(18px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(30px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}\n#board :is(h1,h2,h3,p){margin:0}#board button,dialog button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:12px;margin:0;background:var(--panel);color:#dfe5ee;font-size:14px;padding:9px 14px;cursor:pointer;touch-action:manipulation;min-height:44px;border:1px solid var(--line)}\n#board button:hover,dialog button:hover{background:#343e50}\n#board button.active,#board button.on,dialog button.primary{background:#f3ce92;color:#231d15}\n#board button:active{transform:scale(.97)}\n#board svg,dialog svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}\n#board :is(.row,.bar),dialog .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}\n#board .bar,dialog .row{justify-content:space-between}\n#board header{padding-bottom:18px}\n#board .badge{background:#253044;border-radius:14px;width:44px;height:44px;display:grid;place-items:center;color:var(--gold)}\n#board .badge svg{width:25px;height:25px}\n#board h1{font-size:19px;font-weight:600}\n#board h2,dialog h2{font-size:16px;letter-spacing:.4px;font-weight:600;display:flex;align-items:center;gap:8px}\n#board small,dialog small{font-size:12px;color:var(--muted);line-height:1.6}\n#board .gold,#board h2 svg{color:var(--gold)}\n#board .primaryArea{display:grid;grid-template-columns:clamp(215px,22vw,285px) 1fr;gap:18px}\n#board article,dialog{background:var(--bg);border:1px solid var(--line);border-radius:22px;padding:20px}\n#board aside{display:flex;flex-direction:column;gap:14px}\n#board .time{font-size:clamp(48px,5.4vw,80px);line-height:1.08;letter-spacing:-2px;font-weight:300;font-variant-numeric:tabular-nums}\n#board .weather{display:flex;gap:9px;align-items:center;margin-top:18px}\n#board .weather svg{color:var(--gold);width:28px;height:28px}\n#board .env{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;border-top:1px solid var(--line);padding-top:15px}\n#board .env div+div{border-left:1px solid var(--line);padding-left:14px}\n#board strong{display:block;font-weight:510;font-size:24px;line-height:1.6;font-variant-numeric:tabular-nums}\n#board .scenes{flex:1;display:flex;flex-direction:column}\n#scenegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;flex:1}\n#scenegrid button{flex-direction:column;min-height:61px;font-size:13px;gap:4px;padding:8px}\n#board .map{padding:0;overflow:hidden;display:flex;min-width:0;flex-direction:column;background:radial-gradient(ellipse at 54% 54%,#2a394f 0%,#151e2d 62%,#131b29)}\n#board .map>.bar{padding:15px 18px}\n#board #viewer{position:relative;flex:1;min-height:380px;overflow:hidden}\n#viewer iframe{position:absolute;inset:0;width:100%;height:100%;background:transparent}\n#board .map .foot{padding:9px 15px 12px;gap:8px}\n#board .pills{gap:2px;padding:3px;border-radius:14px;background:#0e1621;border:1px solid var(--line)}\n#board .pills button{padding:7px 14px;min-height:38px;border:0;background:transparent;font-size:13px}\n#board .pills button.active{background:#36445a;color:#ffe0a1}\n#board .pills button svg{width:16px;height:16px}\n#board .devices{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin:18px 0}\n#board .devices article{min-width:0}\n#board .devices button{justify-content:space-between;text-align:left;width:100%;background:transparent;border:0;padding:8px 0;border-radius:0;border-bottom:1px solid var(--line);font-size:13px}\n#board .devices button:hover{background:#ffffff06}\n#board .devices button:last-child{border-bottom:none}\n#board .devices h2{margin-bottom:10px}\n#board .devices span{color:var(--muted);font-size:12px}\n#board .devices span.lit{color:var(--gold)}\n#board .metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:22px 0 14px}\n#board .metrics>div{padding-left:18px;border-left:1px solid var(--line)}\n#board .metrics>div:first-child{border:none;padding:0}\n#board .metrics strong{font-size:26px}\n#board .trend{overflow:auto;margin-top:15px;background:#141922;border-radius:16px}\n#board .trend svg{display:block;width:100%;height:auto;stroke:none;fill:#9facbd;font-size:12px}\n#board .empty{display:grid;place-content:center;text-align:center;min-height:144px;padding:18px;gap:6px}\n#board .empty svg{width:32px;color:#93b9e6;height:32px;margin:0 auto 5px;stroke:currentColor;fill:none}\n#board footer{padding:18px 0 0}\n#board .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--gold);margin-right:6px}\nbody.expanded{overflow:hidden}body.expanded #board #viewer{position:fixed;inset:0;z-index:12;background:#142339;border-radius:0}\n#alerts{z-index:40}\ndialog{width:min(490px,94vw);color:white;padding:23px;max-height:90dvh;overflow:auto}\ndialog::backdrop{background:#02060bbd;backdrop-filter:blur(6px)}\ndialog input,dialog textarea{width:100%;min-width:0;background:#101722;color:white;border:1px solid #445066;border-radius:10px;padding:10px;font:16px system-ui;margin-top:5px}\ndialog label{display:block;background:none;color:#bcc8d9;padding:0;font-size:13px;font-weight:400;margin:12px 0}\ndialog .fields{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}\ndialog #err{color:#ffbea3}\n@media(min-width:1200px){#board #viewer{min-height:485px}}\n@media(max-width:1000px){#board{padding:16px}#board .primaryArea{grid-template-columns:195px 1fr;gap:12px}#board article{padding:14px}#board .devices{gap:10px}#board .map>.bar{padding:11px 12px}#board .pills button{padding:7px 9px}#board #viewer{min-height:325px}}\n@media(orientation:portrait),(max-width:760px){#board .primaryArea{grid-template-columns:1fr}#board aside{display:grid;grid-template-columns:1fr 1.35fr}#scenegrid{grid-template-columns:repeat(3,1fr)}#board #viewer{min-height:52vw}#board .env{margin-top:10px;padding-top:9px}#board .weather{margin-top:8px}#board .time{font-size:42px}}\n@media(max-width:690px){#board{padding:12px}#board aside,#board .devices{grid-template-columns:1fr}#board .primaryArea{display:flex;flex-direction:column}#board aside{display:contents}#board .clockCard{order:-1;display:grid;grid-template-columns:1fr 1fr;gap:6px}#board .env{border:0;margin:0;padding:0;grid-column:2;grid-row:1/3}#board .map{order:0}#board .scenes{order:1}#board .map .foot small{display:none}#board .map .foot{justify-content:center}#board .map h2{font-size:14px}#board .metrics{grid-template-columns:1fr 1fr;row-gap:15px}#board .metrics>div:nth-child(3){border:0;padding:0}#board #viewer{min-height:330px}#board .brandSub,#board #countText{display:none}#board button{padding:7px 9px;font-size:13px}#board .pills button{font-size:12px;padding:6px 7px}#board .time{font-size:36px}}\n\nbody.dashboard{background:radial-gradient(ellipse at 60% 45%,#28394f 0%,#131e2e 53%,#090f19 100%);overflow:hidden;overscroll-behavior:none}\n#board{--glass:#273548a6;--pad:clamp(16px,2.6vw,42px);--bottom:max(14px,env(safe-area-inset-bottom));position:fixed;inset:0;padding:0;max-width:none;user-select:none;-webkit-user-select:none}\n#board header{position:absolute;inset:max(14px,env(safe-area-inset-top)) var(--pad) auto;padding:0}\n#board header img{width:46px}\n#board h1{font-size:21px;letter-spacing:.5px}\n#board button{background:var(--glass);border-radius:16px}\n#board .pills{border-radius:20px;background:#0e162280}\n#board .pills button{min-height:44px;border-radius:16px}\n#board #stage,#board #sheet{position:absolute;inset:calc(max(14px,env(safe-area-inset-top)) + 64px) var(--pad) calc(78px + var(--bottom))}\n#board #stage{display:flex;align-items:stretch;gap:12px}\n#stage aside{width:clamp(180px,18vw,260px);justify-content:center;gap:30px;overflow:auto;scrollbar-width:none}\n#board .time{font-size:clamp(48px,5.7vw,77px);letter-spacing:-2px;font-weight:280}\n#timebox{padding-left:5px}\n#board #today{font-size:15px;color:#c4ccda}\n#board #scenegrid{flex:none;margin:0;gap:10px}\n#board #scenegrid button{min-height:clamp(72px,10vh,104px);border-radius:20px;gap:6px;background:linear-gradient(140deg,#ffffff13,#ffffff07);color:#d9e1ed}\n#board #scenegrid button.active,#board #lightgrid button.on{color:#ffe0a2;background:#ffcc7930;border-color:#ffcd7540}\n#board #scenegrid svg{width:23px;height:23px}\n#board #viewer{min-height:0;min-width:0;flex:1;position:relative}\nbody.expanded #board #viewer{position:fixed;inset:0}\n#board nav{position:absolute;bottom:var(--bottom);left:50%;transform:translateX(-50%);display:flex;gap:5px;padding:5px;border:1px solid #ffffff1a;border-radius:32px;background:#1a2535ec;box-shadow:0 8px 35px #0004;max-width:96%}\n#board nav button{background:none;border:0;border-radius:26px;white-space:nowrap;color:#afbbcd;min-height:50px;min-width:clamp(72px,10vw,138px);padding:8px 12px;font-size:15px}\n#board nav button[aria-current=page]{background:#354358;color:#ffe0a4}\n#board #sheet{overflow:auto;overscroll-behavior:contain;scrollbar-width:none}\n#sheet>div{margin:auto;max-width:1160px;padding:14px 0 25px}\n#sheet #settingsPage{max-width:740px}\n#sheet article{background:#1e2a3be6;border-radius:24px;padding:22px}\n#settingsPage article+article{margin-top:16px}\n#settingsPage article>.bar{padding:16px 0;border-top:1px solid var(--line);font-size:16px}\n#settingsPage h2{margin-bottom:16px}\n#board .devices button{min-height:55px;font-size:15px}\n#board .devices span,#board #sheet small{font-size:14px}\n#lightgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:18px}\n#board #lightgrid button{min-height:64px}\n#board #chart{background:#121c2a}\n#board .empty{min-height:32vh}\n#board #record{background:#f6d493;color:#322311}\n@media(orientation:portrait),(max-width:740px){\n #board #stage{flex-direction:column-reverse;gap:6px}\n #board #stage aside{width:100%;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:18px}\n #board #scenegrid{grid-template-columns:repeat(6,1fr);flex:1;max-width:740px}\n #board #scenegrid button{padding:6px;min-height:74px}\n #board .time{font-size:44px}\n #board #today{font-size:12px}\n #board .devices{grid-template-columns:1fr 1fr}\n #board .devices article:last-child{grid-column:1/-1}\n}\n@media(max-height:580px) and (orientation:landscape){\n #timebox{display:none}\n #board #scenegrid button{min-height:50px;flex-direction:row;padding:4px}\n #board #stage aside{width:175px;justify-content:safe center}\n}\n@media(max-width:660px){\n #board header img,#timebox,#board #countText{display:none}\n #board #scenegrid{gap:4px}\n #board #scenegrid button{border-radius:14px;font-size:12px}\n #board .devices{grid-template-columns:1fr}\n #board .pills button{padding:6px}\n #board nav button{min-width:62px;flex-direction:column;font-size:11px;gap:2px}\n #board #viewButtons{gap:4px}\n #board h1{font-size:16px}\n #board #sheet article{padding:15px}\n}\n"
 
@@ -523,12 +555,13 @@ function makeBoard(frame,downloadURL){
  '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位">点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
- '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="bar" style="margin:14px 0"><div class="row"><button id="gridOpen">导入网上国网</button><button id="gridLegacy" hidden>旧账本</button></div><small id="gridStatus"></small></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
+ '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="bar" style="margin:14px 0"><div class="row"><button id="tryEnergy">同步测试</button><button id="gridOpen">导入网上国网</button><button id="gridLegacy" hidden>旧账本</button></div><small id="gridStatus"></small></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
  '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择 ZIP 或 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
  '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>本机导入 · 未自动同步</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
  document.body.append(b)
+ el("tryEnergy").onclick=runFeedCheck
 
  const navLens=lensTrack(b.querySelector('nav'),{drag:true})
  const viewLens=lensTrack(b.querySelector('#viewButtons .pills'),{drag:true})
