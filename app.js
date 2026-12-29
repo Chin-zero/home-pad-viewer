@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.8.0'
+const version='1.9.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -523,9 +523,9 @@ function makeBoard(frame,downloadURL){
  '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位">点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
- '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
+ '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="bar" style="margin:14px 0"><div class="row"><button id="gridOpen">导入网上国网</button><button id="gridLegacy" hidden>旧账本</button></div><small id="gridStatus"></small></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
  '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择 ZIP 或 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
- '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>未连接 · 手动录入</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
+ '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>本机导入 · 未自动同步</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
  document.body.append(b)
@@ -635,16 +635,100 @@ function makeBoard(frame,downloadURL){
 async function energyBoard(){
  const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
  const today=()=>iso(new Date())
- let records=await local('energy')||{},days=7
+ let energyKey='energy-new-home',records=await local(energyKey)||{},days=7
+ const oldBtn=el('gridLegacy')
+ oldBtn.hidden=!Object.keys(await local('energy')||{}).length
+ oldBtn.onclick=async()=>{
+  const key=energyKey==='energy'?'energy-new-home':'energy'
+  const data=await local(key)||{}
+  energyKey=key;records=data;oldBtn.textContent=key==='energy'?'返回新房':'旧账本';el('gridOpen').hidden=key==='energy';drawChart()
+ }
  const dlg=document.createElement('dialog')
  dlg.innerHTML='<div class="row"><h2>本机用电记录</h2><button id="cancelBill">关闭</button></div><small>按网上国网的用电日期填写。留空表示未知，同日只更新填写的项目。</small><div class="fields"><label>用电日期<input type="date" id="billDate"></label><label>用电量（度）<input inputmode="decimal" id="billK"></label><label>当日电费（元）<input inputmode="decimal" id="billF"></label><label>账户余额（元）<input inputmode="decimal" id="billB"></label></div><details id="batch"><summary>批量粘贴</summary><small>展开时只保存下方内容。每行依次为 YYYY-MM-DD、用电量、当日电费、余额。用逗号或制表符分隔，缺项留空。请勿填写户号。</small><textarea id="many" rows="5" placeholder="日期,用电量,当日电费,余额"></textarea></details><p id="err" role="alert"></p><div class="row"><button id="deleteDay">删除当日</button><button id="saveBill" class="primary">保存记录</button></div>'
  document.body.append(dlg)
+
+ const grid=document.createElement('dialog')
+ grid.id='gridPanel'
+ grid.innerHTML='<style>#gridPanel{width:min(610px,95vw);box-sizing:border-box}#gridPanel input{box-sizing:border-box}#gridCells{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}#gridCells label{margin:3px 0}#gridCells input{padding:9px 4px;text-align:center}#gridPanel small{display:block;line-height:1.6}#gridPanel summary{padding:10px 0}#gridCells input:invalid{border-color:orange}#gridPanel [hidden]{display:none!important}#gridPanel button{min-height:44px}#gridMessage{color:#ffd590}</style><div class="row"><h2>网上国网 · 新房</h2><button id="gridExit">关闭</button></div><small>先在网上国网切换到新房。截图仅在本机识别，不保存原图。请核对月份与度数。</small><div class="fields"><label>用电月份<input id="gridMonth" type="month"></label><label>本月累计（度）<input id="gridTotal" inputmode="decimal" placeholder="用日历下方数字校验"></label></div><input type="file" id="gridFile" accept="image/*" hidden><button id="gridPhoto">选择用电日历截图</button><small>白底、保留完整七列，从 1 日开始。建议裁掉地址和户号。</small><details id="gridPaste"><summary>从实况文本粘贴日历</summary><textarea rows="3" id="gridRaw" placeholder="从 1 日起的日期和度数"></textarea><button id="gridParse">识别文字</button></details><div id="gridCells"></div><p id="gridSum"></p><div class="fields"><label>余额查询日<input type="date" id="gridDate"></label><label>账户余额（元）<input id="gridBalance" inputmode="text" placeholder="可单独保存，欠费用负数"></label></div><p id="gridMessage" role="alert"></p><div class="row"><button id="gridReset">清空预览</button><button id="gridSave" class="primary">核对并保存</button></div>'
+ document.body.append(grid)
+ const cells=el('gridCells'),gm=el('gridMonth'),gd=el('gridDate'),gb=el('gridBalance'),gt=el('gridTotal'),note=el('gridMessage')
+ const limit=()=>gm.value===today().slice(0,7)?Number(today().slice(-2)):new Date(+gm.value.slice(0,4),+gm.value.slice(-2),0).getDate()
+ let serial=0
+ function resetGrid(){
+  serial++;cells.replaceChildren();el('gridFile').value='';el('gridRaw').value='';note.textContent='';el('gridSum').textContent='';gt.value=''
+ }
+ el('gridReset').onclick=()=>{resetGrid();gb.value=''}
+ gm.onchange=resetGrid
+ grid.onclose=()=>{resetGrid();gb.value=''}
+ el('gridExit').onclick=()=>grid.close()
+ el('gridOpen').onclick=()=>{gm.value=gm.max=today().slice(0,7);gd.value=gd.max=today();grid.showModal()}
+ el('gridPhoto').onclick=()=>el('gridFile').click()
+ const validMonth=()=>{if(!/^20\d\d-(0[1-9]|1[012])$/.test(gm.value)||gm.value>today().slice(0,7))throw Error('请先选用电月份')}
+ function summary(){
+  let sum=0,n=0
+  for(const a of cells.querySelectorAll('input'))if(a.value&&a.checkValidity()){sum+=Math.round(+a.value*100);n++}
+  el('gridSum').textContent=n?n+' 天合计 '+(sum/100).toFixed(2)+' 度':''
+  return sum
+ }
+ cells.oninput=summary
+ function showGrid(vals){
+  if(!vals.length)throw Error('请核对日期和用电量')
+  cells.replaceChildren()
+  vals.forEach((s,i)=>{
+   const l=document.createElement('label'),a=document.createElement('input')
+   l.textContent=(i+1)+' 日';a.inputMode='decimal';a.pattern='[0-9]{1,3}([.][0-9]{1,2})?';a.required=true;a.value=s==='?'?'':s;a.placeholder='待核对';l.append(a);cells.append(l)
+  })
+  summary();note.textContent='请核对每日数字并填入累计度数。';el('gridPaste').open=false
+ }
+ el('gridParse').onclick=()=>{
+  serial++;cells.replaceChildren();summary()
+  try{validMonth();showGrid(gridText(el('gridRaw').value,gm.value,limit()))}catch(e){note.textContent=e.message}
+ }
+ el('gridFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return
+  const token=++serial,url=URL.createObjectURL(f)
+  cells.replaceChildren();summary();note.textContent='正在本机读取…'
+  try{
+   validMonth();const img=new Image();img.src=url;await img.decode()
+   if(token!==serial)return
+   const c=document.createElement('canvas');c.width=Math.min(img.width,1440);c.height=Math.round(img.height*c.width/img.width)
+   if(!c.width||c.height>5000)throw Error('请裁剪到用电日历部分')
+   c.getContext('2d').drawImage(img,0,0,c.width,c.height)
+   showGrid(gridRead(c,new Date(gm.value+'-01T12:00:00').getDay(),limit()))
+  }catch(err){if(token===serial)note.textContent=err.message}
+  finally{URL.revokeObjectURL(url);e.target.value=''}
+ }
+ el('gridSave').onclick=async()=>{
+  try{
+   const inputs=[...cells.querySelectorAll('input')],next={...records},balance=gb.value.trim()
+   if(!inputs.length&&!balance)throw Error('请选择日历或填写账户余额')
+   let changed=0
+   function add(d,i,v){
+    const row=[...(next[d]||[null,null,null])]
+    if(row[i]!=null&&row[i]!==v)changed++
+    row[i]=v;next[d]=row
+   }
+   if(inputs.length){
+    validMonth()
+    if(inputs.length>limit()||inputs.some(a=>!a.checkValidity()))throw Error('请补齐或修正标黄的度数')
+    if(!/^\d{1,6}(\.\d{1,2})?$/.test(gt.value.trim())||Math.round(+gt.value*100)!==summary())throw Error('请核对本月累计和每日度数，合计一致才能保存')
+    inputs.forEach((a,i)=>add(gm.value+'-'+String(i+1).padStart(2,'0'),0,+a.value))
+   }
+   if(balance){
+    if(!/^-?\d{1,7}(\.\d{1,2})?$/.test(balance)||!gd.value||gd.value>today()||iso(new Date(gd.value+'T12:00:00'))!==gd.value)throw Error('请检查余额和查询日期')
+    add(gd.value,2,+balance)
+   }
+   if(!confirm('确认来自新房户号？将保存 '+inputs.length+' 天用电量'+(balance?'、余额 '+balance+' 元':'')+(changed?'，覆盖 '+changed+' 项已有数值':'')+'。'))return
+   await local(energyKey,next);records=next;grid.close();drawChart()
+  }catch(e){note.textContent=e.message}
+ }
+
  const exportBtn=document.createElement('button');exportBtn.textContent='导出账单'
  el('record').before(exportBtn)
  exportBtn.onclick=async()=>{
   const rows=Object.keys(records).sort().map(k=>[k,...records[k]].join(','))
   if(!rows.length)return msg('还没有可导出的账单')
-  const file=new File([rows.join('\n')],'Energy-'+today()+'.csv',{type:'text/csv'})
+  const file=new File([rows.join('\n')],'Energy-'+energyKey+'-'+today()+'.csv',{type:'text/csv'})
   try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file]});return}}catch(e){if(e.name==='AbortError')return}
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
  }
@@ -660,7 +744,7 @@ async function energyBoard(){
  }
  el('cancelBill').onclick=()=>dlg.close()
  async function write(next){
-  try{await local('energy',next);records=next;dlg.close();drawChart()}
+  try{await local(energyKey,next);records=next;dlg.close();drawChart()}
   catch{el('err').textContent='本机保存失败，请检查存储空间'}
  }
  el('deleteDay').onclick=()=>{
@@ -689,6 +773,7 @@ async function energyBoard(){
   dateLens.select(el(days===7?'week':'month'));el('week').setAttribute('aria-pressed',days===7);el('month').setAttribute('aria-pressed',days===30)
   const dates=Object.keys(records).sort(),end=dates.at(-1)||today()
   const range=Array.from({length:days},(_,i)=>{let d=new Date(end+'T12:00:00');d.setDate(d.getDate()+i+1-days);return iso(d)})
+  el('gridStatus').textContent=(energyKey==='energy'?'旧账本':'新房')+' · 本机记录 · '+(dates.filter(d=>records[d][0]!=null).at(-1)||'暂无电量')
   const balance=dates.filter(d=>records[d][2]!=null).at(-1)
   const vals=i=>range.map(d=>records[d]?.[i]).filter(v=>v!=null)
   const sum=i=>vals(i).length?vals(i).reduce((a,b)=>a+b,0).toFixed(2):'—'
@@ -710,4 +795,90 @@ async function energyBoard(){
   chart.scrollLeft=chart.scrollWidth
  }
  drawChart();window.addEventListener('energy-resize',drawChart);window.addEventListener('resize',drawChart)
+}
+
+function gridText(raw,month,limit){
+ let t=raw.normalize('NFKC').trim()
+ const ym=t.match(/(20\d\d)年\s*(\d{1,2})月/)
+ if(ym&&ym[1]+'-'+ym[2].padStart(2,'0')!==month)throw Error('请核对截图月份')
+ t=t.replace(/^[\s\S]*?日\s*一\s*二\s*三\s*四\s*五\s*六/,'').split(/当月最高|本月累计|当月最低/)[0].trim()
+ if(!t||!/^[\d.\s,，日度]+$/.test(t))throw Error('请只复制日期和度数，去掉标题、地址和其他文字')
+ const tokens=t.split(/[\s,，日度]+/).filter(Boolean),rows=[]
+ let day=1
+ for(let i=0;i<tokens.length;){
+  let n=0
+  while(n<7&&Number(tokens[i+n])===day+n&&!tokens[i+n]?.includes('.'))n++
+  if(!n||day+n-1>31)throw Error('日期不连续，请从 1 日开始复制，或改用截图')
+  i+=n
+  for(let j=0;j<n;j++,day++){
+   const value=tokens[i+j]
+   if(value==null)break
+   if(!/^\d{1,3}(?:\.\d{1,2})?$/.test(value)||day>limit)throw Error('请核对月份、日期和每日度数')
+   rows.push(value)
+  }
+  i+=n
+ }
+ return rows
+}
+function gridRead(c,offset,limit){
+ const w=c.width,h=c.height,p=c.getContext('2d').getImageData(0,0,w,h).data
+ const runs=(start,end,on)=>{
+  const a=[]
+  for(let i=start;i<end;){if(!on(i)){i++;continue}const l=i++;while(i<end&&on(i))i++;a.push([l,i])}
+  return a
+ }
+ function ink(x,y){const i=(y*w+x)*4;return p[i+3]>140&&p[i]+p[i+1]+p[i+2]<525}
+ const bands=runs(0,h,y=>{let n=0;for(let x=0;x<w;x++)if(ink(x,y)&&++n>w*.0015)return true;return false})
+ .filter(([a,b])=>b-a>w*.014&&b-a<w*.042)
+ const glyph=(at,l,r,t,b)=>{
+  const v=[]
+  for(let y=0;y<20;y++)for(let x=0;x<14;x++)v.push(+at(l+Math.floor((x+.5)*(r-l)/14),t+Math.floor((y+.5)*(b-t)/20)))
+  return v
+ }
+ const fonts=[]
+ for(const face of ['Arial','system-ui','sans-serif','Verdana','Trebuchet MS']){
+  const a=document.createElement('canvas');a.width=70;a.height=80
+  const g=a.getContext('2d')
+  for(let d=0;d<10;d++){
+   g.clearRect(0,0,70,80);g.font='52px '+face;g.fillText(d,8,60)
+   const data=g.getImageData(0,0,70,80).data,at=(x,y)=>data[(70*y+x)*4+3]>114
+   let l=70,r=0,t=80,b=0
+   for(let y=0;y<80;y++)for(let x=0;x<70;x++)if(at(x,y)){l=Math.min(x,l);r=Math.max(x+1,r);t=Math.min(y,t);b=Math.max(y+1,b)}
+   fonts.push([d,glyph(at,l,r,t,b)])
+  }
+ }
+ function read(t,b,col){
+  const spans=runs(Math.round(col*w/7),Math.round((col+1)*w/7),x=>{for(let y=t;y<b;y++)if(ink(x,y))return true;return false})
+  if(!spans.length)return ''
+  let s=''
+  for(const [l,r] of spans){
+   let top=b,bot=t
+   for(let y=t;y<b;y++)for(let x=l;x<r;x++)if(ink(x,y)){top=Math.min(top,y);bot=Math.max(bot,y+1)}
+   if(bot-top<(b-t)*.35){s+='.';continue}
+   const v=glyph(ink,l,r,top,bot)
+   let best=80,ch='?'
+   for(const [d,f] of fonts){let dist=0;for(let k=0;k<v.length;k++)dist+=v[k]!==f[k];if(dist<best){best=dist;ch=d}}
+   s+=ch
+  }
+  return s
+ }
+ const out=[]
+ for(let i=0;i<bands.length-1;i++){
+  const [t,b]=bands[i],[u,v]=bands[i+1]
+  if(u-b>w*.045||u-b<w*.004)continue
+  let hits=0
+  const row=[]
+  for(let j=0;j<7;j++){
+   const day=7*out.length+j-offset+1
+   if(day<1||day>limit)continue
+   if(+read(t,b,j)===day)hits++
+   const s=read(u,v,j)
+   row.push(/^\d{1,3}(\.\d{1,2})?$/.test(s)?s:s?'?':'')
+  }
+  if(hits>=1&&row.some(Boolean)&&row.length){out.push(row);i++}
+ }
+ const values=out.flat()
+ while(values.length&&!values.at(-1))values.pop()
+ if(!values.length)throw Error('未识别到本月日历。请检查月份，使用白底原图或改用文字。')
+ return values
 }
