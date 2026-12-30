@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.10.3'
+const version='1.10.4'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -967,9 +967,9 @@ function gridSnapshot(raw,previous,today){
    if(Math.abs(sum-num(total))>(n+1)*0.005+1e-7)bad()
   }
   windowSum(7,raw.reported_totals.days7)
-  windowSum(30,raw.reported_totals.days30)
+  windowSum(rows.length===31?31:30,raw.reported_totals.days30)
  }
- return {source:raw.source,daily,bills,last,amount,due,balanceDate,stamp,week:num(raw.reported_totals?.days7),month:num(raw.reported_totals?.days30),prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
+ return {span:rows.length===31&&raw.reported_totals?.days30!=null?31:30,source:raw.source,daily,bills,last,amount,due,balanceDate,stamp,week:num(raw.reported_totals?.days7),month:num(raw.reported_totals?.days30),prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
 }
 async function readGrid(c,previous,today){
  if(!c.host.startsWith('https://'))throw Error('请核对 HTTPS 地址')
@@ -1004,10 +1004,11 @@ async function liveGrid(pack){
   el('gridConnection').textContent=v?packed?'私有账单 · 电量截至 '+v.last:problem?'同步异常 · 已保留缓存':'已配置 · 电量截至 '+v.last:'未连接'
   if(!v)return
   const a=v.daily[v.last],low=v.prepaid&&v.amount!=null&&v.amount<20
-  el('meterValues').innerHTML=(reported?[['余额 · 元',v.amount],['最近一日 · 度',a[0]],['官网近 7 天 · 度',v.week],['官网近 30 天 · 度',v.month]]:[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]]).map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
+  el('meterValues').innerHTML=(reported?[['余额 · 元',v.amount],['最近一日 · 度',a[0]],['官网近 7 天 · 度',v.week],[v.span===31?'官网合计 · 31 天（度）':'官网近 30 天 · 度',v.month]]:[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]]).map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
   el('meterInfo').textContent=(low?'余额低于 20 元 · ':'')+(v.balanceDate?'余额截至 '+(v.stamp||v.balanceDate):'余额日期未提供')+(Date.parse(now())-Date.parse(v.last)>172800000?' · 电量已有两天以上未更新':'')
   if(reported)el('meterInfo').textContent+=' · 官网合计与逐日显示值之和可能有差异'
-  const plot=el('meterPlot'),days=Array.from({length:30},(_,i)=>new Date(Date.parse(v.last)-(29-i)*86400000).toISOString().slice(0,10))
+  const span=v.span===31?31:30,plot=el('meterPlot'),days=Array.from({length:span},(_,i)=>new Date(Date.parse(v.last)-(span-1-i)*86400000).toISOString().slice(0,10))
+  if(reported)el('meterInfo').textContent+=' · '+days[0]+' 至 '+v.last
   const high=Math.max(1,...days.map(d=>v.daily[d]?.[0]??0))
   plot.innerHTML='<div style="display:flex;align-items:end;width:max-content">'+days.map(d=>{const n=v.daily[d]?.[0];return '<div style="width:52px;text-align:center;font-size:12px">'+fmt(n)+'<div style="margin:6px auto;width:17px;border-radius:6px;background:#9dcaff;height:'+(n==null?0:Math.max(2,95*n/high))+'px"></div>'+d.slice(5)+'</div>'}).join('')+'</div>'
   plot.scrollLeft=plot.scrollWidth
