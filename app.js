@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.10.2'
+const version='1.10.3'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -951,8 +951,25 @@ function gridSnapshot(raw,previous,today){
  const amount=num(acct?.state),due=num(raw.amount_due?.state)
  const d=String(acct?.balance_date||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3').slice(0,10)
  const balanceDate=valid(d)?d:null
- if(balanceDate&&previous?.balanceDate&&balanceDate<previous.balanceDate)bad()
- return {source:raw.source,daily,bills,last,amount,due,balanceDate,week:num(raw.reported_totals?.days7),month:num(raw.reported_totals?.days30),prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
+ const stamp=balanceDate&&/^\d{4}-\d\d-\d\d[ T]([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(acct.balance_date)?acct.balance_date.replace('T',' '):balanceDate
+ if(previous?.balanceDate&&(!balanceDate||balanceDate<previous.balanceDate))bad()
+ if(previous?.stamp&&stamp&&stamp<previous.stamp)bad()
+ if(previous?.amount!=null&&amount==null&&due==null)bad()
+ if(raw.reported_totals){
+  const windowSum=(n,total)=>{
+   if(total==null)return
+   let sum=0
+   for(let j=0;j<n;j++){
+    const day=new Date(Date.parse(last)-86400000*j).toISOString().slice(0,10)
+    if(!dates.has(day)||daily[day]?.[0]==null)bad()
+    sum+=daily[day][0]
+   }
+   if(Math.abs(sum-num(total))>(n+1)*0.005+1e-7)bad()
+  }
+  windowSum(7,raw.reported_totals.days7)
+  windowSum(30,raw.reported_totals.days30)
+ }
+ return {source:raw.source,daily,bills,last,amount,due,balanceDate,stamp,week:num(raw.reported_totals?.days7),month:num(raw.reported_totals?.days30),prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
 }
 async function readGrid(c,previous,today){
  if(!c.host.startsWith('https://'))throw Error('请核对 HTTPS 地址')
@@ -980,16 +997,16 @@ async function liveGrid(pack){
  const fmt=n=>n==null?'—':n.toFixed(2)
  function paint(){
   const v=data?.value
-  const packed=!!data?.packed
+  const packed=!!data?.packed,reported=v?.week!=null||v?.month!=null
   el('loadGridPack').disabled=busy
   el('refreshMeter').hidden=!v||packed;el('meterBody').hidden=!v;el('pairMeter').textContent=v?'连接管理':'连接数据源'
-  el('meterState').textContent=busy?'正在核对数据…':v?(packed?'私有账单 · 手动载入于':problem?problem+' · 上次缓存':'最近读取')+' '+new Date(v.time).toLocaleString()+' · 电量截至 '+v.last:'选择私有 ZIP 或 electricity.json，仅载入账单，不更改模型'
+  el('meterState').textContent=busy?'正在核对数据…':v?(packed?'私有账单 · 手动载入于':problem?problem+' · 上次缓存':reported?'仓库读取时间':'最近读取')+' '+new Date(v.time).toLocaleString()+' · 电量截至 '+v.last:'选择私有 ZIP 或 electricity.json，仅载入账单，不更改模型'
   el('gridConnection').textContent=v?packed?'私有账单 · 电量截至 '+v.last:problem?'同步异常 · 已保留缓存':'已配置 · 电量截至 '+v.last:'未连接'
   if(!v)return
   const a=v.daily[v.last],low=v.prepaid&&v.amount!=null&&v.amount<20
-  el('meterValues').innerHTML=(packed?[['余额 · 元',v.amount],['最近一日 · 度',a[0]],['官网近 7 天 · 度',v.week],['官网近 30 天 · 度',v.month]]:[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]]).map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
-  el('meterInfo').textContent=(low?'余额低于 20 元 · ':'')+(v.balanceDate?'余额日期 '+v.balanceDate:'余额日期未提供')+(Date.parse(now())-Date.parse(v.last)>172800000?' · 电量已有两天以上未更新':'')
-  if(packed)el('meterInfo').textContent+=' · 官网合计与逐日显示值之和可能有差异'
+  el('meterValues').innerHTML=(reported?[['余额 · 元',v.amount],['最近一日 · 度',a[0]],['官网近 7 天 · 度',v.week],['官网近 30 天 · 度',v.month]]:[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]]).map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
+  el('meterInfo').textContent=(low?'余额低于 20 元 · ':'')+(v.balanceDate?'余额截至 '+(v.stamp||v.balanceDate):'余额日期未提供')+(Date.parse(now())-Date.parse(v.last)>172800000?' · 电量已有两天以上未更新':'')
+  if(reported)el('meterInfo').textContent+=' · 官网合计与逐日显示值之和可能有差异'
   const plot=el('meterPlot'),days=Array.from({length:30},(_,i)=>new Date(Date.parse(v.last)-(29-i)*86400000).toISOString().slice(0,10))
   const high=Math.max(1,...days.map(d=>v.daily[d]?.[0]??0))
   plot.innerHTML='<div style="display:flex;align-items:end;width:max-content">'+days.map(d=>{const n=v.daily[d]?.[0];return '<div style="width:52px;text-align:center;font-size:12px">'+fmt(n)+'<div style="margin:6px auto;width:17px;border-radius:6px;background:#9dcaff;height:'+(n==null?0:Math.max(2,95*n/high))+'px"></div>'+d.slice(5)+'</div>'}).join('')+'</div>'
@@ -1002,6 +1019,7 @@ async function liveGrid(pack){
   busy=true;attempt=Date.now();paint();el('acceptMeter').disabled=true
   try{
    const value=await readGrid(config,pair?null:data?.value,now())
+   if(pair&&data?.value?.source===value.source&&(value.last<data.value.last||(value.stamp||'')<(data.value.stamp||data.value.balanceDate||'')))throw Error('数据源记录较旧，已保留本机账单')
    if(pair&&(!dlg.open||!confirm('电量截至 '+value.last+'，当日 '+fmt(value.daily[value.last][0])+' 度。确认这是新房？将替换原同步缓存。')))return
    const next={config,value};await local(storage,next);data=next;problem=''
    if(pair)dlg.close()
