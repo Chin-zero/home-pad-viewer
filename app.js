@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.9.1'
+const version='1.10.0'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -555,9 +555,9 @@ function makeBoard(frame,downloadURL){
  '<div class="row" id="viewButtons"><button id="mounts" data-c="mounts" title="安装点位" aria-label="安装点位">点位</button><div class="row pills"><button id="iso" data-c="iso">立体</button><button id="plan" data-c="plan">俯视</button></div><button id="clean" data-c="clean" title="隐藏标记" aria-label="隐藏标记">'+ico('M2 12Q12 -2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M4 4L20 20')+'</button><button data-c="wide" aria-label="全屏">'+icon(11)+'</button></div></header>'+
  '<div id="stage"><aside><div id="timebox"><div class="time" id="clockTime"></div><small id="today"></small></div><div id="scenegrid"></div></aside><div id="viewer"></div></div>'+
  '<div id="sheet" hidden><div id="devicePage" hidden><div class="bar"><h2>房间与设备</h2><button data-c="control">全屋控制</button></div><div class="devices">'+['空调','窗帘开度','影音与照明'].map((s,i)=>'<article><h2>'+icon([6,7,2][i])+s+'</h2><div id="'+['ac','curtain','tv'][i]+'"></div></article>').join('')+'</div><article><h2>'+icon(4)+'分区照明</h2><div id="lightgrid"></div></article></div>'+
- '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'电量与电费</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="bar" style="margin:14px 0"><div class="row"><button id="tryEnergy">同步测试</button><button id="gridOpen">导入网上国网</button><button id="gridLegacy" hidden>旧账本</button></div><small id="gridStatus"></small></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
+ '<div id="energyPage" hidden><article><div class="bar"><h2>'+icon(8)+'手动账本</h2><div class="row"><div class="row pills"><button id="week" class="active">7 天</button><button id="month">30 天</button></div><button id="record">录入账单</button></div></div><div class="bar" style="margin:14px 0"><div class="row"><button id="tryEnergy">同步测试</button><button id="gridOpen">导入网上国网</button><button id="gridLegacy" hidden>旧账本</button></div><small id="gridStatus"></small></div><div class="metrics" id="totals"></div><small id="source"></small><div class="trend" id="chart"></div></article></div>'+
  '<div id="settingsPage" hidden><article><h2>空间</h2><div class="bar"><div>本机模型<br><small id="modelEdition">选择 ZIP 或 HTML 文件，自动备份当前布局</small></div><div class="row"><button id="swapModel">更新模型</button><button id="prevModel" hidden>恢复上版</button></div></div><div class="bar"><div>家具布局<br><small>移动、旋转和调整尺寸</small></div><button data-c="edit">编辑家具</button></div><div class="bar"><div>布局备份<br><small>从全屋控制中导入或导出布局</small></div><button data-c="control">全屋控制</button></div></article>'+
- '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small>本机导入 · 未自动同步</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
+ '<article><h2>连接与数据</h2><div class="bar">Home Assistant<small>未连接 · 仅本机模拟</small></div><div class="bar">网上国网<small id="gridConnection">未连接</small></div><div class="bar">天气与温湿度<small>未接入</small></div><small>户型和账单只保存在此设备。移除应用或清除数据前，请另存布局、原始模型和账单。</small></article>'+
  '<article class="bar"><small id="localstatus"></small><button id="upgradeCheck">检查更新</button></article></div></div>'+
  '<nav aria-label="主导航">'+names.map((n,i)=>'<button data-tab="'+i+'">'+glyphs[i]+n+'</button>').join('')+'</nav>'
  document.body.append(b)
@@ -663,6 +663,7 @@ function makeBoard(frame,downloadURL){
  })
  el('viewer').append(frame)
  energyBoard()
+ liveGrid()
 }
 
 async function energyBoard(){
@@ -811,7 +812,7 @@ async function energyBoard(){
   const vals=i=>range.map(d=>records[d]?.[i]).filter(v=>v!=null)
   const sum=i=>vals(i).length?vals(i).reduce((a,b)=>a+b,0).toFixed(2):'—'
   el('totals').innerHTML=[['余额 · 元',balance?records[balance][2].toFixed(2):'—'],['已记电量 · 度',sum(0)],['已记电费 · 元',sum(1)],['有电量记录 · 天',vals(0).length+' / '+days]].map(([s,v])=>'<div><small>'+s+'</small><strong>'+v+'</strong></div>').join('')
-  el('source').textContent=dates.length?range[0]+' 至 '+end+'　·　本机录入，电费已记 '+vals(1).length+' 天'+(balance?'　·　余额截至 '+balance:''):'网上国网未连接 · 仅在此设备保存，缺失日期不估算'
+  el('source').textContent=dates.length?range[0]+' 至 '+end+'　·　本机录入，电费已记 '+vals(1).length+' 天'+(balance?'　·　余额截至 '+balance:''):'手动记录只在本机保存，缺失日期不估算'
   const chart=el('chart')
   if(!vals(0).length){chart.innerHTML='<div class="empty">'+icon(10)+'每日用电量<small>录入每日用电量后，这里会显示日期和度数。</small></div>';return}
   let w=Math.max(chart.clientWidth,days*98),max=Math.max(1,...vals(0)),line='',dots='',prev=false
@@ -914,4 +915,109 @@ function gridRead(c,offset,limit){
  while(values.length&&!values.at(-1))values.pop()
  if(!values.length)throw Error('未识别到本月日历。请检查月份，使用白底原图或改用文字。')
  return values
+}
+
+function gridSnapshot(raw,previous,today){
+ const bad=()=>{throw Error('数据格式异常，已保留上次结果')}
+ const valid=d=>typeof d==='string'&&/^20\d\d-\d\d-\d\d$/.test(d)&&d<=today&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+ const num=x=>{
+  if(x==null||x==='unknown'||x==='unavailable')return null
+  if(!['string','number'].includes(typeof x)||!/^[-+]?\d+(\.\d+)?$/.test(String(x))||!Number.isFinite(+x))bad()
+  return +x
+ }
+ const rows=raw?.latest_daily_usage?.daily_history
+ if(raw?.schema!=='homepad-grid-v1'||!Array.isArray(rows)||!rows.length||rows.length>100)bad()
+ if(raw.source!==undefined&&!/^[a-f0-9]{32}$/.test(raw.source))bad()
+ if(!raw.source||previous&&previous.source!==raw.source)throw Error('数据源已变更，请重新确认新房')
+ const dates=new Set(),daily={...previous?.daily}
+ for(const r of rows){
+  if(!valid(r.day)||dates.has(r.day))bad()
+  dates.add(r.day)
+  const [k,c,...periods]=[r.usage,r.charge,r.tip,r.peak,r.flat,r.valley].map(num)
+  if(k<0||periods.some(n=>n<0))bad()
+  daily[r.day]=[k??daily[r.day]?.[0]??null,c??daily[r.day]?.[1]??null,null,...periods.map((v,i)=>v??daily[r.day]?.[i+3]??null)]
+ }
+ const last=rows.filter(x=>x.usage!=null&&num(x.usage)!=null).map(x=>x.day).sort().at(-1)
+ if(!last||last<previous?.last)bad()
+ const bills={...previous?.bills}
+ for(const r of raw.latest_month_usage?.monthly_bill_history||[]){
+  if(!valid(r.month+'-01'))bad()
+  bills[r.month]=[num(r.usage),num(r.charge)]
+ }
+ const acct=raw.account_balance
+ const amount=num(acct?.state),due=num(raw.amount_due?.state)
+ const d=String(acct?.balance_date||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3').slice(0,10)
+ const balanceDate=valid(d)?d:null
+ if(balanceDate&&previous?.balanceDate&&balanceDate<previous.balanceDate)bad()
+ return {source:raw.source,daily,bills,last,amount,due,balanceDate,prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
+}
+async function readGrid(c,previous,today){
+ if(!c.host.startsWith('https://'))throw Error('请核对 HTTPS 地址')
+ const u=new URL(c.host)
+ if(u.protocol!=='https:'||u.origin!==c.host||u.origin===location.origin||!/^[a-fA-F0-9]{64}$/.test(c.key))throw Error('请核对 HTTPS 地址和专用只读密钥')
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),15000)
+ try{
+  const res=await fetch(u.origin+'/api/homepad_grid/v1',{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:ac.signal,headers:{'X-Homepad-Key':c.key}})
+  if([401,403].includes(res.status))throw Error('授权失败，请检查专用密钥')
+  if(!res.ok)throw Error('数据源暂时不可用')
+  return gridSnapshot(await res.json(),previous,today)
+ }finally{clearTimeout(timer)}
+}
+async function liveGrid(){
+ const box=document.createElement('article')
+ el('energyPage').prepend(box)
+ box.style.marginBottom='14px'
+ box.innerHTML='<div class="bar"><h2>新房 · 国网同步</h2><div class="row"><button id="refreshMeter" hidden>刷新</button><button id="pairMeter">连接数据源</button></div></div><small id="meterState" role="status"></small><div id="meterBody" hidden><div class="metrics" id="meterValues"></div><small id="meterInfo"></small><div id="meterPlot" style="overflow:auto;margin:20px 0"></div><details><summary>分时用电与月账单</summary><p id="meterPeriods"></p><div id="meterBills"></div></details></div>'
+ const dlg=document.createElement('dialog')
+ dlg.innerHTML='<div class="row"><h2>国网 · 只读连接</h2><button id="endMeter">关闭</button></div><small>需要已部署的只读服务。请核对服务绑定的是新房。只填写专用密钥，不要填写国网密码或 HA 令牌。连接信息与账单会保存在本机。</small><label>自己的服务地址<input autocomplete="off" id="meterHost" placeholder="https://…"></label><label>64 位只读密钥<input autocomplete="off" type="password" id="meterKey"></label><small id="meterError" role="alert"></small><div class="row"><button id="forgetMeter">断开并清空同步缓存</button><button class="primary" id="acceptMeter">验证并连接</button></div>'
+ document.body.append(dlg)
+ const now=()=>new Date(Date.now()+28800000).toISOString().slice(0,10)
+ const storage='homepad-grid-v1'
+ let data=await local(storage),busy=false,problem='',attempt=0
+ const fmt=n=>n==null?'—':n.toFixed(2)
+ function paint(){
+  const v=data?.value
+  el('refreshMeter').hidden=!v;el('meterBody').hidden=!v;el('pairMeter').textContent=v?'连接管理':'连接数据源'
+  el('meterState').textContent=busy?'正在核对数据…':v?(problem?problem+' · 上次缓存':'最近读取')+' '+new Date(v.time).toLocaleString()+' · 电量截至 '+v.last:'未连接 · 需要只读服务，手动账本独立保留'
+  el('gridConnection').textContent=v?problem?'同步异常 · 已保留缓存':'已配置 · 电量截至 '+v.last:'未连接'
+  if(!v)return
+  const a=v.daily[v.last],low=v.prepaid&&v.amount!=null&&v.amount<20
+  el('meterValues').innerHTML=[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]].map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
+  el('meterInfo').textContent=(low?'余额低于 20 元 · ':'')+(v.balanceDate?'余额日期 '+v.balanceDate:'余额日期未提供')+(Date.parse(now())-Date.parse(v.last)>172800000?' · 电量已有两天以上未更新':'')
+  const plot=el('meterPlot'),days=Array.from({length:30},(_,i)=>new Date(Date.parse(v.last)-(29-i)*86400000).toISOString().slice(0,10))
+  const high=Math.max(1,...days.map(d=>v.daily[d]?.[0]??0))
+  plot.innerHTML='<div style="display:flex;align-items:end;width:max-content">'+days.map(d=>{const n=v.daily[d]?.[0];return '<div style="width:52px;text-align:center;font-size:12px">'+fmt(n)+'<div style="margin:6px auto;width:17px;border-radius:6px;background:#9dcaff;height:'+(n==null?0:Math.max(2,95*n/high))+'px"></div>'+d.slice(5)+'</div>'}).join('')+'</div>'
+  plot.scrollLeft=plot.scrollWidth
+  el('meterPeriods').textContent=v.last+'（度） '+['尖','峰','平','谷'].map((k,i)=>k+' '+fmt(a[3+i])).join('　')
+  el('meterBills').innerText=Object.keys(v.bills).sort().reverse().map(m=>m+'　'+fmt(v.bills[m][0])+' 度　'+fmt(v.bills[m][1])+' 元').join('\n')||'尚无已结算月账单'
+ }
+ async function sync(config=data?.config,pair=false){
+  if(!config||busy)return
+  busy=true;attempt=Date.now();paint();el('acceptMeter').disabled=true
+  try{
+   const value=await readGrid(config,pair?null:data?.value,now())
+   if(pair&&(!dlg.open||!confirm('电量截至 '+value.last+'，当日 '+fmt(value.daily[value.last][0])+' 度。确认这是新房？将替换原同步缓存。')))return
+   const next={config,value};await local(storage,next);data=next;problem=''
+   if(pair)dlg.close()
+  }catch(e){
+   const status=/^(授权失败|数据源|数据格式|请核对)/.test(e.message)?e.message:'读取失败，请检查网络、地址和存储空间'
+   if(pair)el('meterError').textContent=status
+   else problem=status
+  }finally{busy=false;paint();el('acceptMeter').disabled=false}
+ }
+ el('pairMeter').onclick=()=>{el('meterHost').value=data?.config.host||'';el('meterError').textContent='';el('forgetMeter').hidden=!data;dlg.showModal()}
+ el('endMeter').onclick=()=>dlg.close()
+ dlg.onclose=()=>{el('meterKey').value=''}
+ el('acceptMeter').onclick=()=>sync({host:el('meterHost').value.trim().replace(/\/+$/,''),key:el('meterKey').value.trim()},true)
+ el('forgetMeter').onclick=async()=>{
+  if(busy||!confirm('清除本机只读密钥与自动同步账本？手动记录保留。'))return
+  await local(storage,null);data=null;dlg.close();paint()
+  for(const k of ['meterValues','meterPlot','meterBills','meterPeriods','meterInfo'])el(k).replaceChildren()
+ }
+ el('refreshMeter').onclick=()=>sync()
+ const tick=()=>{if(data&&!document.hidden&&Date.now()-attempt>300000&&Date.now()-data.value.time>3600000)sync()}
+ window.addEventListener('energy-resize',()=>{paint();tick()})
+ document.addEventListener('visibilitychange',tick)
+ window.addEventListener('online',()=>{if(problem)sync()})
+ setInterval(tick,300000);paint();tick()
 }
