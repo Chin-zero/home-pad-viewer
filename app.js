@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.10.1'
+const version='1.10.2'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -972,7 +972,7 @@ async function liveGrid(pack){
  box.style.marginBottom='14px'
  box.innerHTML='<div class="bar"><h2>新房 · 国网用电</h2><div class="row"><button id="loadGridPack">载入私有账单</button><input hidden id="gridPack" type="file" accept=".zip,.json,application/zip,application/json,application/x-zip-compressed"><button id="refreshMeter" hidden>刷新</button><button id="pairMeter">连接数据源</button></div></div><small id="meterState" role="status"></small><div id="meterBody" hidden><div class="metrics" id="meterValues"></div><small id="meterInfo"></small><div id="meterPlot" style="overflow:auto;margin:20px 0"></div><details><summary>分时用电与月账单</summary><p id="meterPeriods"></p><div id="meterBills"></div></details></div>'
  const dlg=document.createElement('dialog')
- dlg.innerHTML='<div class="row"><h2>国网 · 只读连接</h2><button id="endMeter">关闭</button></div><small>需要已部署的只读服务。请核对服务绑定的是新房。只填写专用密钥，不要填写国网密码或 HA 令牌。连接信息与账单会保存在本机。</small><label>自己的服务地址<input autocomplete="off" id="meterHost" placeholder="https://…"></label><label>64 位只读密钥<input autocomplete="off" type="password" id="meterKey"></label><small id="meterError" role="alert"></small><div class="row"><button id="forgetMeter">断开并清空同步缓存</button><button class="primary" id="acceptMeter">验证并连接</button></div>'
+ dlg.innerHTML='<div class="row"><h2>国网 · 只读连接</h2><button id="endMeter">关闭</button></div><small>需要已部署的只读服务。请核对服务绑定的是新房。只填写专用密钥，不要填写国网密码或 HA 令牌。连接信息与账单会保存在本机。</small><label>自己的服务地址<input autocomplete="off" id="meterHost" placeholder="https://…"></label><label>64 位只读密钥<input autocomplete="off" type="password" id="meterKey" autocapitalize="none" spellcheck="false" placeholder="64 位，仅限 0–9 和 a–f"></label><div class="row"><button id="makeMeterKey">生成新密钥</button><button id="copyMeterKey" disabled>复制密钥</button></div><small id="meterHint" aria-live="polite"></small><small id="meterError" role="alert"></small><div class="row"><button id="forgetMeter">断开并清空同步缓存</button><button class="primary" id="acceptMeter">验证并连接</button></div>'
  document.body.append(dlg)
  const now=()=>new Date(Date.now()+28800000).toISOString().slice(0,10)
  const storage='homepad-grid-v1'
@@ -1011,10 +1011,31 @@ async function liveGrid(pack){
    else problem=status
   }finally{busy=false;paint();el('acceptMeter').disabled=false}
  }
- el('pairMeter').onclick=()=>{el('meterHost').value=data?.config?.host||'';el('meterError').textContent='';el('forgetMeter').hidden=!data;dlg.showModal()}
+ const keyField=el('meterKey'),keyHint=el('meterHint')
+ function validateKey(){
+  const s=keyField.value.trim(),ok=/^[a-fA-F0-9]{64}$/.test(s)
+  el('copyMeterKey').disabled=!ok
+  keyHint.textContent=!s?'已在 Cloudflare 设置过 64 位 READ_KEY 的用户请直接粘贴。':s.length!==64?'当前 '+s.length+' 位，需要 64 位。可生成新密钥并同步修改 Cloudflare 的 READ_KEY。':ok?'格式正确，请确保与 Cloudflare 的 READ_KEY 完全一致。':'密钥只能包含数字和字母 A–F。'
+  el('meterError').textContent=''
+  return ok
+ }
+ keyField.oninput=validateKey
+ el('makeMeterKey').onclick=()=>{
+  if((keyField.value||data?.config)&&!confirm('生成后需要手动修改 Cloudflare 的 READ_KEY。继续吗？'))return
+  keyField.value=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('')
+  validateKey()
+  keyHint.textContent='已在本机生成。请复制并保存，替换 Cloudflare 的 READ_KEY 并部署，再回来验证。不会自动修改云端。'
+ }
+ el('copyMeterKey').onclick=async()=>{
+  if(!validateKey())return
+  try{await navigator.clipboard.writeText(keyField.value.trim());keyHint.textContent='已复制。请在 Cloudflare 更新 READ_KEY 并部署，REPO_TOKEN 保持不变。'}
+  catch{keyField.type='text';keyField.focus();keyField.select();keyHint.textContent='请手动复制选中的密钥，离开输入框后自动隐藏。'}
+ }
+ keyField.onblur=()=>keyField.type='password'
+ el('pairMeter').onclick=()=>{validateKey();el('meterHost').value=data?.config?.host||'';el('meterError').textContent='';el('forgetMeter').hidden=!data;dlg.showModal()}
  el('endMeter').onclick=()=>dlg.close()
- dlg.onclose=()=>{el('meterKey').value=''}
- el('acceptMeter').onclick=()=>sync({host:el('meterHost').value.trim().replace(/\/+$/,''),key:el('meterKey').value.trim()},true)
+ dlg.onclose=()=>{keyField.value='';keyField.type='password';validateKey()}
+ el('acceptMeter').onclick=()=>validateKey()&&sync({host:el('meterHost').value.trim().replace(/\/+$/,''),key:el('meterKey').value.trim()},true)
  el('forgetMeter').onclick=async()=>{
   if(busy||!confirm('清除本机只读密钥与国网账本？手动记录保留。'))return
   await local(storage,null);data=null;dlg.close();paint()
