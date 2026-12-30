@@ -1,6 +1,6 @@
 'use strict'
 const el=id=>document.getElementById(id)
-const version='1.10.0'
+const version='1.10.1'
 const db=new Promise((resolve,reject)=>{
  const r=indexedDB.open('home-pad-viewer-local',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('local')
@@ -113,11 +113,12 @@ window.addEventListener('message',e=>{
   },'保存到文件')
  }
 })
-async function readModelFile(file){
+async function readModelFile(file,meter=false){
  if(file.size>10000000)throw Error('请选 10 MB 以内的模型包')
  const buf=await file.arrayBuffer(),v=new DataView(buf)
  const u16=p=>v.getUint16(p,true),u32=p=>v.getUint32(p,true)
  if(buf.byteLength<4||u32(0)!==0x04034b50){
+  if(meter){if(file.size>300000)throw Error('请选择私有 ZIP 或 electricity.json');return file}
   if(file.size>5000000||/\.zip$/i.test(file.name))throw Error('请选择完整的模型 ZIP 或 HTML 文件')
   return file
  }
@@ -133,15 +134,16 @@ async function readModelFile(file){
   const len=u16(pos+28),next=pos+46+len+u16(pos+30)+u16(pos+32)
   if(next>end)invalid()
   const path=new TextDecoder().decode(new Uint8Array(buf,pos+46,len))
-  if(/^(?:[\w.-]+\/)?BoyaHome\.html$/i.test(path)){
+  if((meter?/^(?:[\w.-]+\/)?electricity\.json$/i:/^(?:[\w.-]+\/)?BoyaHome\.html$/i).test(path)){
    if(entry!==null)invalid()
    entry=pos
   }
   pos=next
  }
+ if(meter&&entry===null)throw Error('该 ZIP 未包含 electricity.json，请确认选择了最新版私有包')
  if(entry===null)throw Error('没找到 BoyaHome.html，请选择完整的模型包，不要选择 Swift 工程')
  const local=u32(entry+42),size=u32(entry+24),packed=u32(entry+20),method=u16(entry+10)
- if(size>5000000||!size||local+30>dir||u32(local)!==0x04034b50||u16(entry+8)&1||u16(local+8)!==method)invalid()
+ if(size>(meter?300000:5000000)||!size||local+30>dir||u32(local)!==0x04034b50||u16(entry+8)&1||u16(local+8)!==method)invalid()
  const start=local+30+u16(local+26)+u16(local+28)
  if(start+packed>dir)invalid()
  const part=file.slice(start,start+packed),out=new Uint8Array(size)
@@ -150,7 +152,7 @@ async function readModelFile(file){
   out.set(new Uint8Array(await part.arrayBuffer()))
  }else if(method===8){
   let stream
-  try{stream=new DecompressionStream('deflate-raw')}catch{throw Error('此系统请在「文件」里轻点 ZIP 解压，再导入 BoyaHome.html')}
+  try{stream=new DecompressionStream('deflate-raw')}catch{if(meter)throw Error('请在「文件」中解压并选择 electricity.json');throw Error('此系统请在「文件」里轻点 ZIP 解压，再导入 BoyaHome.html')}
   const reader=part.stream().pipeThrough(stream).getReader()
   let offset=0
   try{
@@ -166,13 +168,14 @@ async function readModelFile(file){
  let crc=-1
  for(const byte of out){crc^=byte;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
  if(((~crc)>>>0)!==u32(entry+16))invalid()
+ if(meter)return new File([out],'electricity.json',{type:'application/json'})
  return new File([out],'BoyaHome.html',{type:'text/html'})
 }
 function archiveURL(page){
  const repo=page.slice(0,2048).match(/<meta name="model-repository" content="([a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)">/)?.[1]
  return repo?'https://github.com/'+repo+'/archive/refs/heads/main.zip':null
 }
-async function openModel(file,known){
+async function openModel(file,known,pack){
  const buffer=file instanceof ArrayBuffer?file:await file.arrayBuffer()
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),v=>v.toString(16).padStart(2,'0')).join('')
  if(known&&known!==digest)throw Error('本机文件已变化，请重新选择可信的离线副本。')
@@ -190,14 +193,14 @@ async function openModel(file,known){
  if(!known||!(file instanceof ArrayBuffer))await local('model',{bytes:buffer,digest})
  navigator.storage?.persist?.().catch(()=>{})
  frame=document.createElement('iframe');frame.title='3D 空间';frame.setAttribute('sandbox','allow-scripts allow-downloads')
- frame.srcdoc=dashboardPage(page);makeBoard(frame,archiveURL(page))
+ frame.srcdoc=dashboardPage(page);makeBoard(frame,archiveURL(page),pack)
  setTimeout(()=>{if(!shown)local('lastModel').then(v=>v?msg('模型未启动，可恢复上次备份',restoreModel,'恢复旧版'):msg('模型未能启动，请检查 WebGL 后重试',()=>location.reload(),'重载'))},12000)
 }
 el('pick').accept='.zip,application/zip,application/x-zip-compressed,.html,text/html'
 el('install').textContent='首次选择一次模型 ZIP 或 HTML。请始终从同一个主屏幕图标进入，后续自动载入。'
 el('pick').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
- try{await openModel(await readModelFile(file))}
+ try{await openModel(await readModelFile(file),undefined,file)}
  catch(err){msg(err.message)}e.target.value=''
 }
 async function resumeHome(){
@@ -544,7 +547,7 @@ const icon=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+[
 'M3 16L10 9L14 13L21 5M3 21H21',
 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
 ][n]+'"/></svg>'
-function makeBoard(frame,downloadURL){
+function makeBoard(frame,downloadURL,pack){
  const style=document.createElement('style');style.textContent=boardCSS+'#board #viewButtons #mounts{font-size:14px;white-space:nowrap} @media(max-width:550px){#board #viewButtons #mounts{position:absolute;right:4px;top:54px;z-index:4}}';document.head.insertBefore(style,skin)
  document.body.classList.add('dashboard')
  const b=document.createElement('div');b.id='board'
@@ -663,7 +666,7 @@ function makeBoard(frame,downloadURL){
  })
  el('viewer').append(frame)
  energyBoard()
- liveGrid()
+ liveGrid(pack)
 }
 
 async function energyBoard(){
@@ -949,7 +952,7 @@ function gridSnapshot(raw,previous,today){
  const d=String(acct?.balance_date||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3').slice(0,10)
  const balanceDate=valid(d)?d:null
  if(balanceDate&&previous?.balanceDate&&balanceDate<previous.balanceDate)bad()
- return {source:raw.source,daily,bills,last,amount,due,balanceDate,prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
+ return {source:raw.source,daily,bills,last,amount,due,balanceDate,week:num(raw.reported_totals?.days7),month:num(raw.reported_totals?.days30),prepaid:acct?.account_type==='prepaid',total:num(raw.current_month_usage?.state),time:Date.now()}
 }
 async function readGrid(c,previous,today){
  if(!c.host.startsWith('https://'))throw Error('请核对 HTTPS 地址')
@@ -963,11 +966,11 @@ async function readGrid(c,previous,today){
   return gridSnapshot(await res.json(),previous,today)
  }finally{clearTimeout(timer)}
 }
-async function liveGrid(){
+async function liveGrid(pack){
  const box=document.createElement('article')
  el('energyPage').prepend(box)
  box.style.marginBottom='14px'
- box.innerHTML='<div class="bar"><h2>新房 · 国网同步</h2><div class="row"><button id="refreshMeter" hidden>刷新</button><button id="pairMeter">连接数据源</button></div></div><small id="meterState" role="status"></small><div id="meterBody" hidden><div class="metrics" id="meterValues"></div><small id="meterInfo"></small><div id="meterPlot" style="overflow:auto;margin:20px 0"></div><details><summary>分时用电与月账单</summary><p id="meterPeriods"></p><div id="meterBills"></div></details></div>'
+ box.innerHTML='<div class="bar"><h2>新房 · 国网用电</h2><div class="row"><button id="loadGridPack">载入私有账单</button><input hidden id="gridPack" type="file" accept=".zip,.json,application/zip,application/json,application/x-zip-compressed"><button id="refreshMeter" hidden>刷新</button><button id="pairMeter">连接数据源</button></div></div><small id="meterState" role="status"></small><div id="meterBody" hidden><div class="metrics" id="meterValues"></div><small id="meterInfo"></small><div id="meterPlot" style="overflow:auto;margin:20px 0"></div><details><summary>分时用电与月账单</summary><p id="meterPeriods"></p><div id="meterBills"></div></details></div>'
  const dlg=document.createElement('dialog')
  dlg.innerHTML='<div class="row"><h2>国网 · 只读连接</h2><button id="endMeter">关闭</button></div><small>需要已部署的只读服务。请核对服务绑定的是新房。只填写专用密钥，不要填写国网密码或 HA 令牌。连接信息与账单会保存在本机。</small><label>自己的服务地址<input autocomplete="off" id="meterHost" placeholder="https://…"></label><label>64 位只读密钥<input autocomplete="off" type="password" id="meterKey"></label><small id="meterError" role="alert"></small><div class="row"><button id="forgetMeter">断开并清空同步缓存</button><button class="primary" id="acceptMeter">验证并连接</button></div>'
  document.body.append(dlg)
@@ -977,13 +980,16 @@ async function liveGrid(){
  const fmt=n=>n==null?'—':n.toFixed(2)
  function paint(){
   const v=data?.value
-  el('refreshMeter').hidden=!v;el('meterBody').hidden=!v;el('pairMeter').textContent=v?'连接管理':'连接数据源'
-  el('meterState').textContent=busy?'正在核对数据…':v?(problem?problem+' · 上次缓存':'最近读取')+' '+new Date(v.time).toLocaleString()+' · 电量截至 '+v.last:'未连接 · 需要只读服务，手动账本独立保留'
-  el('gridConnection').textContent=v?problem?'同步异常 · 已保留缓存':'已配置 · 电量截至 '+v.last:'未连接'
+  const packed=!!data?.packed
+  el('loadGridPack').disabled=busy
+  el('refreshMeter').hidden=!v||packed;el('meterBody').hidden=!v;el('pairMeter').textContent=v?'连接管理':'连接数据源'
+  el('meterState').textContent=busy?'正在核对数据…':v?(packed?'私有账单 · 手动载入于':problem?problem+' · 上次缓存':'最近读取')+' '+new Date(v.time).toLocaleString()+' · 电量截至 '+v.last:'选择私有 ZIP 或 electricity.json，仅载入账单，不更改模型'
+  el('gridConnection').textContent=v?packed?'私有账单 · 电量截至 '+v.last:problem?'同步异常 · 已保留缓存':'已配置 · 电量截至 '+v.last:'未连接'
   if(!v)return
   const a=v.daily[v.last],low=v.prepaid&&v.amount!=null&&v.amount<20
-  el('meterValues').innerHTML=[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]].map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
+  el('meterValues').innerHTML=(packed?[['余额 · 元',v.amount],['最近一日 · 度',a[0]],['官网近 7 天 · 度',v.week],['官网近 30 天 · 度',v.month]]:[['余额 · 元',v.amount],['应交 · 元',v.due],['最近一日 · 度',a[0]],['本月累计 · 度',v.total]]).map(([k,n])=>'<div><small>'+k+'</small><strong>'+fmt(n)+'</strong></div>').join('')
   el('meterInfo').textContent=(low?'余额低于 20 元 · ':'')+(v.balanceDate?'余额日期 '+v.balanceDate:'余额日期未提供')+(Date.parse(now())-Date.parse(v.last)>172800000?' · 电量已有两天以上未更新':'')
+  if(packed)el('meterInfo').textContent+=' · 官网合计与逐日显示值之和可能有差异'
   const plot=el('meterPlot'),days=Array.from({length:30},(_,i)=>new Date(Date.parse(v.last)-(29-i)*86400000).toISOString().slice(0,10))
   const high=Math.max(1,...days.map(d=>v.daily[d]?.[0]??0))
   plot.innerHTML='<div style="display:flex;align-items:end;width:max-content">'+days.map(d=>{const n=v.daily[d]?.[0];return '<div style="width:52px;text-align:center;font-size:12px">'+fmt(n)+'<div style="margin:6px auto;width:17px;border-radius:6px;background:#9dcaff;height:'+(n==null?0:Math.max(2,95*n/high))+'px"></div>'+d.slice(5)+'</div>'}).join('')+'</div>'
@@ -1005,19 +1011,41 @@ async function liveGrid(){
    else problem=status
   }finally{busy=false;paint();el('acceptMeter').disabled=false}
  }
- el('pairMeter').onclick=()=>{el('meterHost').value=data?.config.host||'';el('meterError').textContent='';el('forgetMeter').hidden=!data;dlg.showModal()}
+ el('pairMeter').onclick=()=>{el('meterHost').value=data?.config?.host||'';el('meterError').textContent='';el('forgetMeter').hidden=!data;dlg.showModal()}
  el('endMeter').onclick=()=>dlg.close()
  dlg.onclose=()=>{el('meterKey').value=''}
  el('acceptMeter').onclick=()=>sync({host:el('meterHost').value.trim().replace(/\/+$/,''),key:el('meterKey').value.trim()},true)
  el('forgetMeter').onclick=async()=>{
-  if(busy||!confirm('清除本机只读密钥与自动同步账本？手动记录保留。'))return
+  if(busy||!confirm('清除本机只读密钥与国网账本？手动记录保留。'))return
   await local(storage,null);data=null;dlg.close();paint()
   for(const k of ['meterValues','meterPlot','meterBills','meterPeriods','meterInfo'])el(k).replaceChildren()
  }
  el('refreshMeter').onclick=()=>sync()
- const tick=()=>{if(data&&!document.hidden&&Date.now()-attempt>300000&&Date.now()-data.value.time>3600000)sync()}
+ el('loadGridPack').onclick=()=>el('gridPack').click()
+ el('gridPack').onchange=async e=>{
+  const f=e.target.files[0];e.target.value=''
+  if(!f||busy)return
+  busy=true;paint()
+  try{
+   const file=await readModelFile(f,true)
+   const raw=JSON.parse(await file.text())
+   const value=gridSnapshot(raw,data?.packed?data.value:null,now())
+   if(!confirm('载入新房账单？电量截至 '+value.last+'，余额 '+fmt(value.amount)+' 元。'+(data?.config?'将断开现有只读服务。':'')+'家具和手动记录保留。'))return
+   const next={packed:true,value}
+   await local(storage,next);data=next;problem=''
+  }catch(e){msg(e instanceof SyntaxError?'请选正确的私有账单包':e.message)}
+  finally{busy=false;paint()}
+ }
+ const tick=()=>{if(data?.config&&!document.hidden&&Date.now()-attempt>300000&&Date.now()-data.value.time>3600000)sync()}
  window.addEventListener('energy-resize',()=>{paint();tick()})
  document.addEventListener('visibilitychange',tick)
  window.addEventListener('online',()=>{if(problem)sync()})
  setInterval(tick,300000);paint();tick()
+ if(!data&&pack&&/\.zip$/i.test(pack.name)){
+  try{
+   const f=await readModelFile(pack,true)
+   await el('gridPack').onchange({target:{files:[f]}})
+  }catch{/* Older archives have no electricity data. */}
+ }
+ pack=null
 }
